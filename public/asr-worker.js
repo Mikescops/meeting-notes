@@ -104,7 +104,13 @@ onmessage = async ev => {
     } else if (m.type === "model") {
       load(m.file, m.buf);
       postMessage({ type: "loaded" });
+    } else if (m.type === "live-start") {
+      if (S) x.tinyasr_session_free(S);
+      S = create((l, err, n) => x.tinyasr_session_new(models[m.file], l, x.tinyasr_clock(), BEAM, 0, err, n), m.lang);
+    } else if (m.type === "live-audio") {
+      if (S) postMessage({ type: "live", samples: m.pcm.length, events: JSON.parse(str(withPcm(m.pcm, p => x.tinyasr_session_push(S, p, m.pcm.length)))) });
     } else if (m.type === "file") {
+      if (S) { x.tinyasr_session_free(S); S = 0; }
       const f = create((l, err, n) => x.tinyasr_file_new(models[m.file], l, BEAM, err, n), m.lang), words = [];
       const drain = () => { for (let r; (r = x.tinyasr_file_next(f));) words.push(...JSON.parse(str(r))); };
       try {

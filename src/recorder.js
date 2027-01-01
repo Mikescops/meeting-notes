@@ -3,8 +3,9 @@ import * as rec from "./recordings.js";
 const keepAwakeOnce = async () => { try { return await navigator.wakeLock.request("screen"); } catch { return null; } };
 export { keepAwakeOnce as keepAwake };
 
-// Starts recording. withTab: also record a shared browser tab. onTick({ seconds, level, paused }); onDone(blob, date, key)
-export async function startRecording({ withTab, onTick, onDone }) {
+// Starts recording. withTab: also record a shared browser tab. onTick({ seconds, paused }); onPcm(16 kHz chunk); onDone(blob, date, key).
+// Returns { stop(), level() }.
+export async function startRecording({ withTab, onTick, onPcm, onDone }) {
   const streams = [], off = () => streams.forEach(s => s.getTracks().forEach(t => t.stop()));
   const ctx = new AudioContext();
   try {
@@ -19,7 +20,11 @@ export async function startRecording({ withTab, onTick, onDone }) {
 
   const out = ctx.createMediaStreamDestination(), meter = ctx.createAnalyser(), wave = new Float32Array(1024);
   meter.fftSize = 1024; out.channelCount = 1;
-  for (const s of streams) { const n = ctx.createMediaStreamSource(s); n.connect(out); n.connect(meter); }
+  const mix = ctx.createGain(); mix.connect(out); mix.connect(meter);
+  for (const s of streams) ctx.createMediaStreamSource(s).connect(mix);
+  ctx.audioWorklet?.addModule("pcm-worklet.js").then(() => {
+    const n = new AudioWorkletNode(ctx, "pcm", { numberOfOutputs: 0 }); n.port.onmessage = e => onPcm(e.data); mix.connect(n);
+  }).catch(e => console.warn("no live preview", e));
   const type = ["audio/webm;codecs=opus", "audio/mp4"].find(t => MediaRecorder.isTypeSupported(t));
   const mr = new MediaRecorder(out.stream, { mimeType: type, audioBitsPerSecond: 48000 });
   const key = Date.now(), parts = [];
@@ -32,11 +37,8 @@ export async function startRecording({ withTab, onTick, onDone }) {
   };
   const back = async () => { if (document.visibilityState === "visible") { lock = await keepAwakeOnce(); ctx.resume(); } };
   document.addEventListener("visibilitychange", back);
-  const t0 = Date.now(), timer = setInterval(() => {
-    meter.getFloatTimeDomainData(wave);
-    let p = 0; for (const v of wave) p = Math.max(p, Math.abs(v));
-    onTick({ seconds: (Date.now() - t0) / 1000, level: Math.min(1, p * 1.5), paused: ctx.state !== "running" });
-  }, 150);
+  const level = () => { meter.getFloatTimeDomainData(wave); let p = 0; for (const v of wave) p = Math.max(p, Math.abs(v)); return Math.min(1, p * 1.5); };
+  const t0 = Date.now(), timer = setInterval(() => onTick({ seconds: Math.floor((Date.now() - t0) / 1000), paused: ctx.state !== "running" }), 250);
   mr.onstop = () => {
     clearInterval(timer); document.removeEventListener("visibilitychange", back); off(); ctx.close(); lock?.release?.().catch?.(() => {});
     onDone(new Blob(parts, { type: mr.mimeType }), new Date(key), safe ? key : null);
@@ -44,5 +46,5 @@ export async function startRecording({ withTab, onTick, onDone }) {
   const stop = () => { if (mr.state !== "inactive") mr.stop(); };
   for (const s of streams) for (const t of s.getAudioTracks()) t.onended = stop;  // mic unplugged, or sharing stopped
   mr.start(5000);
-  return stop;
+  return { stop, level };
 }

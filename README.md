@@ -1,6 +1,7 @@
 # Meeting notes
 
 Record a conversation (or open an audio file), get a transcript with speakers, paste it into Claude.
+A live preview shows the words while you record; the final transcript is a second, more accurate pass.
 Transcription and speaker separation run in the browser. No server and no account.
 
 ## Put it online
@@ -21,7 +22,7 @@ To work on it: `npm ci && npm run dev`, then open the address shown.
 
 ## Files
 
-- `src/App.jsx` the interface (React, Google's Material 3 components); `src/tokens.css` the colour scheme; `src/engine.js` speech and voices; `src/recorder.js` microphone; `src/recordings.js` storage
+- `src/App.jsx` the interface (React, Google's Material 3 components); `src/Shapes.jsx` the animated shapes; `src/tokens.css` the colour scheme; `src/engine.js` speech and voices; `src/recorder.js` microphone; `src/recordings.js` storage
 - `public/asr-*.js` and `public/speaker-worker.js` run the models in workers; `public/sw.js` offline use and threads
 - Remote files are pinned to exact versions and checked by SHA-256 (list at the top of `src/engine.js`)
 
@@ -34,4 +35,4 @@ This code: Apache-2.0. It uses:
 - pyannote segmentation 3.0, MIT, https://huggingface.co/pyannote/segmentation-3.0
 - CAM++ voice model from 3D-Speaker, Apache-2.0, https://github.com/modelscope/3D-Speaker
 - Silero VAD, MIT, https://github.com/snakers4/silero-vad
-- React, MIT; @material/web and Material Symbols, Apache-2.0; Roboto, SIL Open Font License
+- React, MIT; @material/web and Material Symbols, Apache-2.0; Roboto Flex, SIL Open Font License

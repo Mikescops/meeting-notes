@@ -9,7 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@fontsource-variable/roboto": "^6.0.1",
+    "@fontsource-variable/roboto-flex": "^6.0.2",
     "@material/web": "^2.5.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

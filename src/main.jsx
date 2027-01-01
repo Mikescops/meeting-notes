@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
-import "@fontsource-variable/roboto";
+import "@fontsource-variable/roboto-flex/wdth.css";
 import "./tokens.css";
 import "./app.css";
 import App from "./App.jsx";

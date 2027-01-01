@@ -1,30 +1,23 @@
-import { useEffect, useRef, useState } from "react";
-import "@material/web/button/filled-button.js";
-import "@material/web/button/outlined-button.js";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import "@material/web/button/text-button.js";
 import "@material/web/dialog/dialog.js";
-import "@material/web/focus/md-focus-ring.js";
-import "@material/web/iconbutton/icon-button.js";
-import "@material/web/progress/linear-progress.js";
 import "@material/web/ripple/ripple.js";
-import "@material/web/select/outlined-select.js";
-import "@material/web/select/select-option.js";
 import "@material/web/switch/switch.js";
-import "@material/web/textfield/outlined-text-field.js";
 import micSvg from "@material-symbols/svg-400/rounded/mic-fill.svg?raw";
 import stopSvg from "@material-symbols/svg-400/rounded/stop-fill.svg?raw";
 import fileSvg from "@material-symbols/svg-400/rounded/upload_file.svg?raw";
 import copySvg from "@material-symbols/svg-400/rounded/content_copy.svg?raw";
 import shareSvg from "@material-symbols/svg-400/rounded/share.svg?raw";
 import saveSvg from "@material-symbols/svg-400/rounded/download.svg?raw";
+import doneSvg from "@material-symbols/svg-400/rounded/check.svg?raw";
 import listenSvg from "@material-symbols/svg-400/rounded/volume_up.svg?raw";
-import { clock, freeSpeech, freeVoices, separate, toTurns, transcribe } from "./engine.js";
+import { Badge, Blob, Wave } from "./Shapes.jsx";
+import { clock, freeSpeech, freeVoices, livePreview, separate, toTurns, transcribe } from "./engine.js";
 import { keepAwake, startRecording } from "./recorder.js";
 import * as rec from "./recordings.js";
 
 // the SVG files come from the icon package, not from anything a person typed
-const Icon = ({ svg, slot }) => <span slot={slot} aria-hidden="true" dangerouslySetInnerHTML={{ __html: svg }} />;
-const COLORS = ["#b3361f", "#0b6b70", "#7a4bb0", "#8a5a00", "#2c6a2e", "#2f55b5", "#a02c6c", "#4f5b66"];
+const Icon = ({ svg }) => <span className="ico" aria-hidden="true" dangerouslySetInnerHTML={{ __html: svg }} />;
 const canRecord = !!navigator.mediaDevices?.getUserMedia && !!window.MediaRecorder;
 const canShareTab = !!navigator.mediaDevices?.getDisplayMedia && !matchMedia("(pointer:coarse)").matches;
 const firstLang = () => { try { const l = localStorage.getItem("lang"); if (l) return l; } catch {} return navigator.language.startsWith("fr") ? "fr" : "en"; };
@@ -50,7 +43,7 @@ export default function App() {
   const [phase, setPhase] = useState("idle");  // idle | starting | recording | working
   const [status, setStatus] = useState(null);  // { text, progress }
   const [error, setError] = useState(canRecord ? "" : "Recording needs a secure (https) page. You can still open a file.");
-  const [live, setLive] = useState({ seconds: 0, level: 0, paused: false });
+  const [live, setLive] = useState({ seconds: 0, paused: false });
   const [lang, setLang] = useState(firstLang);
   const [withTab, setWithTab] = useState(false);
   const [saved, setSaved] = useState(null);
@@ -58,15 +51,19 @@ export default function App() {
   const [note, setNote] = useState(null);      // the transcript: { words, turns, seconds, date, blob, lang, key, voices }
   const [names, setNames] = useState({});
   const [count, setCount] = useState(0);
-  const [toast, setToast] = useState("");
-  const dialog = useRef(null), stop = useRef(null), file = useRef(null), player = useRef(null), timer = useRef(0), langNow = useRef(lang);
+  const [copied, setCopied] = useState("");
+  const [heard, setHeard] = useState({ text: "", open: "" });  // live preview
+  const [hint, setHint] = useState("");
+  const dialog = useRef(null), scroll = useRef(null), tape = useRef(null), preview = useRef(null), file = useRef(null), player = useRef(null), timer = useRef(0), langNow = useRef(lang);
   langNow.current = lang;
 
   const say = (text, progress = null) => setStatus({ text, progress });
   const name = i => names[i]?.trim() || `Speaker ${i + 1}`;
+  const initial = i => names[i]?.trim() ? [...names[i].trim()][0].toUpperCase() : i + 1;
   const findSaved = () => rec.pending().then(setSaved).catch(() => {});
   useEffect(() => { findSaved(); const d = dialog.current, f = () => setAsking(false); d.addEventListener("closed", f); return () => d.removeEventListener("closed", f); }, []);
-  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(""), 3000); return () => clearTimeout(t); }, [toast]);
+  useEffect(() => { if (!copied) return; const t = setTimeout(() => setCopied(""), 2500); return () => clearTimeout(t); }, [copied]);
+  useLayoutEffect(() => { const e = scroll.current; if (e) e.scrollTop = e.scrollHeight; }, [heard, phase]);
   useEffect(() => {
     window.appBusy = phase !== "idle";
     const warn = e => { if (phase !== "idle") e.preventDefault(); };
@@ -86,6 +83,8 @@ export default function App() {
   }
   async function process(blob, date, key) {
     setPhase("working"); setError(""); setSaved(null); setNote(null); setNames({}); setCount(0);
+    if (!preview.current) setHeard({ text: "", open: "" });
+    preview.current?.stop(); preview.current = null;
     const lock = await keepAwake(), l = langNow.current;
     try {
       say("Reading the audio…");
@@ -101,10 +100,12 @@ export default function App() {
     finally { lock?.release?.().catch?.(() => {}); setStatus(null); setPhase("idle"); }
   }
   async function record() {
-    setPhase("starting"); setError(""); setLive({ seconds: 0, level: 0, paused: false });
+    setPhase("starting"); setError(""); setLive({ seconds: 0, paused: false }); setHeard({ text: "", open: "" }); setHint("Listening…");
     try {
-      stop.current = await startRecording({ withTab, onTick: setLive, onDone: process });
-      setNote(null); setSaved(null); setPhase("recording");
+      tape.current = await startRecording({ withTab, onDone: process, onPcm: c => preview.current?.push(c),
+        onTick: t => setLive(o => o.seconds === t.seconds && o.paused === t.paused ? o : t) });
+      preview.current = livePreview(langNow.current, setHeard, (t, p) => setHint(t && p !== undefined && p !== null ? `${t}. Already recording.` : t || "Listening…"));
+      setNote(null); setSaved(null); setPhase("recording"); scrollTo(0, 0);
     } catch (e) {
       console.error(e); setPhase("idle");
       setError(e.name === "NotAllowedError" ? "Access was refused. Allow the microphone for this site in your browser settings." : e.message);
@@ -118,7 +119,7 @@ export default function App() {
   }
   // until its text or audio has left the page, a recording is offered again on the next visit
   const dealt = () => { if (note.key) rec.markDone(note.key).catch(() => {}); };
-  const copy = async () => { try { await navigator.clipboard.writeText(textForClaude(note, name)); dealt(); setToast("Copied. Paste it into Claude."); } catch { setToast("Could not copy"); } };
+  const copy = async () => { try { await navigator.clipboard.writeText(textForClaude(note, name)); dealt(); setCopied("Copied"); } catch { setCopied("Could not copy"); } };
   const share = () => navigator.share({ text: textForClaude(note, name) }).then(dealt).catch(() => {});
   const saveAudio = () => {
     const a = document.createElement("a"); a.href = URL.createObjectURL(note.blob);
@@ -132,67 +133,70 @@ export default function App() {
 
   const idle = phase === "idle", recording = phase === "recording";
   const people = note ? [...new Set(note.turns.map(t => t.who))].sort((a, b) => a - b) : [];
+  const mode = recording ? "recording" : phase === "working" ? "working" : "idle";
   return (
-    <>
-      <header><h1>Meeting notes</h1></header>
-      <main>
-        <section className="hero">
-          <button className={recording ? "rec on" : "rec"} style={{ "--level": live.level }} aria-label={recording ? "Stop" : "Record"}
-            disabled={!canRecord || phase === "starting" || phase === "working"} onClick={() => recording ? stop.current() : record()}>
-            <md-ripple /><md-focus-ring /><Icon svg={recording ? stopSvg : micSvg} />
-          </button>
-          <div className="status" role="status">
-            {recording ? <>
-              <p className="time">{clock(live.seconds)}</p>
-              <p className="soft">{live.paused ? "Paused by a call or another app. Stay on this page to go on." : "Recording. Keep this page open."}</p>
-            </> : status ? <>
-              <p className="soft">{status.text}</p>
-              <md-linear-progress aria-label="Progress" indeterminate={status.progress === null} value={status.progress || 0} />
-            </> : <p className="soft">{note ? "Done. Name the speakers, then copy." : "Tap to record, or open an audio file."}</p>}
-          </div>
-          {!recording && <div className="row">
-            <md-outlined-select label="Language" value={lang} disabled={!idle} onInput={e => { setLang(e.target.value); try { localStorage.setItem("lang", e.target.value); } catch {} }}>
-              <md-select-option value="fr" selected={lang === "fr"}><div slot="headline">Français</div></md-select-option>
-              <md-select-option value="en" selected={lang === "en"}><div slot="headline">English</div></md-select-option>
-            </md-outlined-select>
-            <md-outlined-button disabled={!idle} onClick={() => file.current.click()}><Icon slot="icon" svg={fileSvg} />Open audio file</md-outlined-button>
-            <input ref={file} id="file" type="file" accept="audio/*,video/*" hidden onChange={e => { const f = e.target.files[0]; e.target.value = ""; if (f) process(f, new Date(f.lastModified), null); }} />
-            {canShareTab && <label className="switch"><md-switch selected={withTab} disabled={!idle} onInput={e => setWithTab(e.target.selected)} />Online meeting: also record a browser tab</label>}
-          </div>}
-        </section>
-
-        {error && <div className="banner bad" role="alert"><p>{error}</p><md-text-button onClick={() => setError("")}>Dismiss</md-text-button></div>}
-        {saved && idle && <div className="banner" id="saved">
-          <p>Recording from {new Date(saved.key).toLocaleString()} not copied yet</p>
-          <md-text-button onClick={() => setAsking(true)}>Delete</md-text-button>
-          <md-text-button onClick={async () => process(await rec.load(saved), new Date(saved.key), saved.key)}>Transcribe</md-text-button>
+    <div className="app">
+      <section className={`stage ${mode}${note && mode === "idle" ? " small" : ""}`}>
+        {recording ? <p className="time" role="timer">{clock(live.seconds)}</p> : <h1>{mode === "working" ? "One moment" : note ? "All done" : "Record, then relax"}</h1>}
+        {(recording || (mode === "working" && heard.text && !note)) && <div className="live" ref={scroll} aria-live="off">
+          {heard.text || heard.open ? <p>{heard.text.slice(-6000)} <em>{heard.open}</em></p> : <p className="hint">{hint}</p>}
         </div>}
-
-        {note && <>
-          <div className="actions">
-            <md-filled-button onClick={copy}><Icon slot="icon" svg={copySvg} />Copy for Claude</md-filled-button>
-            {navigator.share && <md-outlined-button onClick={share}><Icon slot="icon" svg={shareSvg} />Share</md-outlined-button>}
-            <md-outlined-button onClick={saveAudio}><Icon slot="icon" svg={saveSvg} />Audio</md-outlined-button>
+        <button className="rec" aria-label={recording ? "Stop" : "Record"} disabled={!canRecord || phase === "starting" || phase === "working"} onClick={() => recording ? tape.current.stop() : record()}>
+          <Blob mode={mode} level={() => tape.current?.level() ?? 0} />
+          {mode !== "working" && <Icon svg={recording ? stopSvg : micSvg} />}
+        </button>
+        <div className="status" role="status">
+          {recording ? (live.paused ? "Paused by a call or another app. Stay on this page." : heard.text && hint !== "Listening…" ? hint : "Recording. Keep this page open.")
+            : status ? status.text : note ? "Name the speakers, then copy." : "Tap to record"}
+        </div>
+        {!recording && status && <Wave value={status.progress} />}
+        {mode === "idle" && <>
+          <div className="row">
+            <div className="group" role="group" aria-label="Language spoken">
+              {[["fr", "Français"], ["en", "English"]].map(([v, t]) => <button key={v} aria-pressed={lang === v} disabled={!idle} onClick={() => { setLang(v); try { localStorage.setItem("lang", v); } catch {} }}><md-ripple />{t}</button>)}
+            </div>
+            <button className="btn" disabled={!idle} onClick={() => file.current.click()}><md-ripple /><Icon svg={fileSvg} />Open a file</button>
           </div>
-          {note.voices && <section className="card" id="who">
-            <h2>Who is who</h2>
-            {people.map(i => <md-outlined-text-field key={i} label={`Speaker ${i + 1}`} value={names[i] || ""} onInput={e => { const v = e.target.value; setNames(o => ({ ...o, [i]: v })); }}>
-              <div slot="leading-icon" className="dot" style={{ background: COLORS[i % 8] }} />
-              <md-icon-button slot="trailing-icon" aria-label={`Listen to speaker ${i + 1}`} onClick={() => listen(i)}><Icon svg={listenSvg} /></md-icon-button>
-            </md-outlined-text-field>)}
-            <md-outlined-select label="Number of people" value={String(count)} disabled={!idle} supporting-text="Change it if voices were merged or split" onInput={e => recount(+e.target.value)}>
-              {[0, 1, 2, 3, 4, 5, 6, 7, 8].map(n => <md-select-option key={n} value={String(n)} selected={count === n}><div slot="headline">{n || "Automatic"}</div></md-select-option>)}
-            </md-outlined-select>
-          </section>}
-          <section className="turns" id="text">
-            {note.turns.map((t, k) => <div key={k} className={people.length > 1 ? "turn" : "turn solo"}>
-              {people.length > 1 && <div className="avatar" aria-hidden="true" style={{ background: COLORS[t.who % 8] }}>{names[t.who]?.trim() ? [...names[t.who].trim()][0].toUpperCase() : t.who + 1}</div>}
-              <div><p className="who">{people.length > 1 && name(t.who)}<span className="soft">{clock(t.start)}</span></p><p>{t.text}</p></div>
-            </div>)}
-          </section>
+          {canShareTab && <label className="switch"><md-switch selected={withTab} disabled={!idle} onInput={e => setWithTab(e.target.selected)} />Online meeting: also record a browser tab</label>}
         </>}
-        <p className="soft small">Audio stays on this device: transcription runs in your browser. Keep this page open and the screen on while recording. Ask everyone before you record them.</p>
-      </main>
+        <input ref={file} id="file" type="file" accept="audio/*,video/*" hidden onChange={e => { const f = e.target.files[0]; e.target.value = ""; if (f) process(f, new Date(f.lastModified), null); }} />
+      </section>
+
+      {error && <div className="banner" role="alert"><p>{error}</p><div className="row"><button className="btn plain" onClick={() => setError("")}><md-ripple />Dismiss</button></div></div>}
+      {saved && idle && <div className="banner" id="saved">
+        <p>Recording from {new Date(saved.key).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} not copied yet</p>
+        <div className="row"><button className="btn plain" onClick={() => setAsking(true)}><md-ripple />Delete</button>
+          <button className="btn plain" onClick={async () => process(await rec.load(saved), new Date(saved.key), saved.key)}><md-ripple />Transcribe</button></div>
+      </div>}
+
+      {note && <div className="results">
+        {note.voices && <section className="people" id="who">
+          <h2>Who spoke</h2>
+          {people.map(i => <div className="person" key={i}>
+            <Badge index={i}>{initial(i)}</Badge>
+            <input value={names[i] || ""} placeholder={`Speaker ${i + 1}`} aria-label={`Name of speaker ${i + 1}`} onChange={e => { const v = e.target.value; setNames(o => ({ ...o, [i]: v })); }} />
+            <button className="round" aria-label={`Listen to speaker ${i + 1}`} onClick={() => listen(i)}><md-ripple /><Icon svg={listenSvg} /></button>
+          </div>)}
+          <p className="soft">Voices merged or split? Say how many people spoke.</p>
+          <div className="group" role="group" aria-label="Number of people">
+            {[0, 1, 2, 3, 4, 5, 6, 7, 8].map(n => <button key={n} aria-pressed={count === n} disabled={!idle} onClick={() => n !== count && recount(n)} style={{ paddingInline: 16 }}><md-ripple />{n || "Auto"}</button>)}
+          </div>
+        </section>}
+        <section className="turns" id="text">
+          <h2>Transcript</h2>
+          {note.turns.map((t, k) => <div key={k} style={{ "--i": k }} className={`turn c${t.who % 6}${people.length > 1 ? "" : " solo"}`}>
+            {people.length > 1 && <Badge index={t.who}>{initial(t.who)}</Badge>}
+            <div className="bubble"><p>{people.length > 1 && name(t.who)}<small>{clock(t.start)}</small></p><p>{t.text}</p></div>
+          </div>)}
+        </section>
+      </div>}
+      {!recording && <p className="soft">Audio stays on this device: transcription runs in your browser. Keep this page open and the screen on while recording. Ask everyone before you record them.</p>}
+
+      {note && !recording && <div className="bar" role="toolbar" aria-label="Transcript">
+        <button className={copied ? "btn done" : "btn"} id="copy" onClick={copy}><md-ripple /><Icon svg={copied === "Copied" ? doneSvg : copySvg} /><span aria-live="polite">{copied || "Copy for Claude"}</span></button>
+        {navigator.share && <button className="round" aria-label="Share" onClick={share}><md-ripple /><Icon svg={shareSvg} /></button>}
+        <button className="round" aria-label="Save the audio" onClick={saveAudio}><md-ripple /><Icon svg={saveSvg} /></button>
+      </div>}
       <audio ref={player} id="player" />
       <md-dialog open={asking} ref={dialog}>
         <div slot="headline">Delete this recording?</div>
@@ -202,7 +206,6 @@ export default function App() {
           <md-text-button onClick={async () => { setAsking(false); await rec.remove(saved.key); findSaved(); }}>Delete</md-text-button>
         </div>
       </md-dialog>
-      {toast && <div className="snack" role="status">{toast}</div>}
-    </>
+    </div>
   );
 }

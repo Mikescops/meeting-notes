@@ -56,8 +56,10 @@ function ask(w, msg, transfer, want, onProgress) {
 }
 // one SIMD probe: a module that uses i8x16.relaxed_swizzle
 const relaxed = WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,15,1,13,0,65,1,253,15,65,2,253,15,253,128,2,11]));
-let asr, speakers; const models = {};
-export async function transcribe(pcm, lang, say) {
+let asr, speakers, loading = {};
+// the recognizer with one language loaded; recording and transcribing share the same load
+function speech(lang, say) { return loading[lang] ||= loadSpeech(lang, say).catch(e => { delete loading[lang]; throw e; }); }
+async function loadSpeech(lang, say) {
   if (!asr) {
     const mt = self.crossOriginIsolated && navigator.hardwareConcurrency > 1, x = relaxed ? "-relaxed" : "";
     const [wasm, vad, mtb, helper] = await Promise.all([get("tinyasr" + x), get("vad"), mt ? get("tinyasr-mt" + x) : null, fetch("asr-helper.js").then(r => r.text())]);
@@ -65,13 +67,45 @@ export async function transcribe(pcm, lang, say) {
     await ask(w, { type: "init", wasm, vad, mt: mtb, threads: mt ? Math.min(4, navigator.hardwareConcurrency) : 1, helper }, [], "ready");
     asr = w;
   }
-  if (!models[lang]) {
-    const [buf] = await getAll([lang], "Getting the speech model", say);
-    await ask(asr, { type: "model", file: lang, buf }, [buf], "loaded");
-    models[lang] = true;
-  }
+  const [buf] = await getAll([lang], "Getting the speech model", say);
+  await ask(asr, { type: "model", file: lang, buf }, [buf], "loaded");
+  return asr;
+}
+export async function transcribe(pcm, lang, say) {
+  const w = await speech(lang, say);
   say("Transcribing…", 0);
-  return ask(asr, { type: "file", file: lang, lang, pcm }, [pcm.buffer], "words", m => say("Transcribing…", m.done));
+  return ask(w, { type: "file", file: lang, lang, pcm }, [pcm.buffer], "words", m => say("Transcribing…", m.done));
+}
+// Words while recording: a quick first pass. onText({ text, open }): text is settled, open may still change.
+// Audio waits while the model loads. Falling 20 s behind afterwards means the device is too slow, so it gives up.
+export function livePreview(lang, onText, onNote) {
+  let w = null, queue = [], late = 0, over = false, text = "", open = "";
+  const join = (a, words) => words.reduce((t, x) => t + (t && !x.join ? " " : "") + x.text, a);
+  const quit = note => { over = true; queue = []; onNote(note); };
+  const send = pcm => { late += pcm.length; w.postMessage({ type: "live-audio", pcm }, [pcm.buffer]); };
+  speech(lang, (t, p) => { if (!over) onNote(t, p); }).then(ready => {
+    if (over) return;
+    w = ready;
+    w.onmessage = e => {
+      const m = e.data;
+      if (over) return;
+      if (m.type === "error") return quit("Live preview stopped. Your recording goes on.");
+      if (m.type !== "live") return;
+      late -= m.samples;
+      for (const v of m.events) {
+        if (v.type === "commit") { text = join(text, v.words); open = ""; }
+        else if (v.type === "partial") open = join("", [...v.open, ...v.tail]);
+      }
+      onText({ text, open });
+    };
+    w.postMessage({ type: "live-start", file: lang, lang });
+    onNote(""); late = -queue.reduce((n, c) => n + c.length, 0);  // the wait for the model doesn't count
+    queue.forEach(send); queue = [];
+  }).catch(() => { if (!over) quit("No live preview. Your recording goes on."); });
+  return {
+    push(pcm) { if (over) return; if (!w) queue.push(pcm); else if (late > 320000) quit("This device is too slow for the live preview. Your recording goes on."); else send(pcm); },
+    stop() { over = true; queue = []; },
+  };
 }
 export async function separate(pcm, people, say, onStart) {
   if (!speakers) {
@@ -84,7 +118,7 @@ export async function separate(pcm, people, say, onStart) {
   return (await ask(speakers, { type: "run", pcm, people }, pcm ? [pcm.buffer] : [], "segments")).segments;
 }
 // frees the recognizer's memory; the model reloads from the browser's cache next time
-export function freeSpeech() { asr?.terminate(); asr = null; delete models.fr; delete models.en; }
+export function freeSpeech() { asr?.terminate(); asr = null; loading = {}; }
 export function freeVoices() { speakers?.terminate(); speakers = null; }
 // ---- words + voices -> turns ----
 export function toTurns(words, segs) {
