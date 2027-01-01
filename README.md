@@ -18,7 +18,11 @@ To work on it: `npm ci && npm run dev`, then open the address shown.
 - A web page cannot record with the phone locked. For that, use the phone's own recorder and open the file here.
 - The first use downloads about 80 MB (speech model and voice model), then it is kept in the browser and works offline.
 - Recordings, transcripts and names are kept in this browser only, until you delete them. Clearing the site's data removes them, and they don't sync between devices. On an iPhone, add the page to the home screen: Safari may clear data of sites it hasn't seen for a while.
-- Online meetings: on a computer, choose "Online meeting", then share the meeting's browser tab with its audio. Use headphones, or the others are heard twice.
+- Online meetings need Chrome, Edge or another Chromium browser on Windows and macOS: Firefox and Safari can't record shared sound. Choose "In a browser tab", or "In an app" for Discord, Zoom and others, then Entire screen with its audio switched on. Use headphones, or the others are heard twice. On Linux the app option works in Firefox too, and needs this once per session:
+
+      pactl load-module module-remap-source master="$(pactl get-default-sink).monitor" source_name=computer_sound source_properties=device.description=Computer-sound
+
+  To undo it: `pactl unload-module module-remap-source`.
 - On a computer: Space records, stops and plays; audio files can be dropped anywhere.
 
 ## Files

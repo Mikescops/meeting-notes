@@ -4,18 +4,39 @@ import { tr } from "./text.js";
 const keepAwakeOnce = async () => { try { return await navigator.wakeLock.request("screen"); } catch { return null; } };
 export { keepAwakeOnce as keepAwake };
 
-// Starts recording. withTab: also record a shared browser tab. onTick({ seconds, paused }); onPcm(16 kHz chunk); onDone(blob, item, kept).
-// Returns { stop(), level(), hold(yes) }: hold pauses and resumes.
-export async function startRecording({ withTab, onTick, onPcm, onDone }) {
-  const streams = [], off = () => streams.forEach(s => s.getTracks().forEach(t => t.stop()));
+export const linux = /Linux|X11|CrOS/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent);
+// only Chromium browsers (Chrome, Edge…) can record the sound of a shared tab, window or screen; Firefox and Safari can't
+export const sharesSound = !!navigator.userAgentData;
+// Linux browsers never share the sound of a window or a screen. This makes it an ordinary input, which they can record.
+export const LINUX_SETUP = 'pactl load-module module-remap-source master="$(pactl get-default-sink).monitor" source_name=computer_sound source_properties=device.description=Computer-sound';
+// inputs that carry what the computer plays: the one above, and the usual ones on Windows and macOS
+const LOOPBACK = /computer.sound|^monitor of|loopback|blackhole|stereo mix|cable output|soundflower/i;
+export async function findComputerSound() {
+  return (await navigator.mediaDevices.enumerateDevices()).find(d => d.kind === "audioinput" && LOOPBACK.test(d.label));
+}
+
+// Starts recording. source: "room" (microphone), "tab" (plus a shared browser tab) or "app" (plus the computer's sound).
+// onTick({ seconds, paused }); onPcm(16 kHz chunk); onDone(blob, item, kept).
+// Returns { stop(), level(), hold(yes) }: hold pauses and resumes. Throws an error named "NeedsSetup" when the computer's sound isn't available.
+export async function startRecording({ source, onTick, onPcm, onDone }) {
+  const streams = [], off = () => streams.forEach(s => s.getTracks().forEach(t => t.stop())), online = source !== "room";
   const ctx = new AudioContext();
+  const share = async (options, silent) => {
+    const s = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: { suppressLocalAudioPlayback: false }, ...options });
+    streams.push(s);
+    if (!s.getAudioTracks().length) throw new Error(silent);
+  };
   try {
-    if (withTab) {
-      const s = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: { suppressLocalAudioPlayback: false } });
-      streams.push(s);
-      if (!s.getAudioTracks().length) throw new Error(tr("No sound was shared. Choose the meeting's tab and turn on tab audio."));
+    const known = source === "app" && await findComputerSound();
+    if (source === "tab") await share({ video: { displaySurface: "browser" } }, tr("No sound was shared. Choose the meeting's tab and turn on tab audio."));
+    // Windows and macOS: a window or the screen, with everything the computer plays
+    if (source === "app" && !known && !linux && sharesSound) await share({ video: { displaySurface: "monitor" }, systemAudio: "include", windowAudio: "system" }, tr("No sound was shared. Try again: choose Entire screen, and turn on the audio switch before you share."));
+    streams.push(await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: online, noiseSuppression: online, autoGainControl: true } }));
+    if (source === "app" && streams.length === 1) {  // names of inputs are only visible once the microphone is allowed
+      const d = await findComputerSound();
+      if (!d) throw Object.assign(new Error("computer sound not found"), { name: "NeedsSetup" });
+      streams.push(await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: d.deviceId }, echoCancellation: false, noiseSuppression: false, autoGainControl: false } }));
     }
-    streams.push(await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: withTab, noiseSuppression: withTab, autoGainControl: true } }));
     await ctx.resume();
   } catch (e) { off(); ctx.close(); throw e; }
 

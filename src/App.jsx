@@ -15,7 +15,7 @@ import binSvg from "@material-symbols/svg-400/rounded/delete.svg?raw";
 import listenSvg from "@material-symbols/svg-400/rounded/volume_up.svg?raw";
 import { Badge, Blob as Shape, Wave } from "./Shapes.jsx";
 import { clock, freeSpeech, freeVoices, livePreview, separate, toTurns, transcribe } from "./engine.js";
-import { keepAwake, startRecording } from "./recorder.js";
+import { keepAwake, linux, LINUX_SETUP, sharesSound, startRecording } from "./recorder.js";
 import * as rec from "./recordings.js";
 import { tr } from "./text.js";
 
@@ -58,6 +58,10 @@ function Dialog({ open, onClose, title, children, actions }) {
   useEffect(() => { const d = ref.current, f = e => e.target === d && close.current(); d.addEventListener("closed", f); return () => d.removeEventListener("closed", f); }, []);
   return <md-dialog ref={ref} open={open}><div slot="headline">{title}</div><div slot="content">{children}</div><div slot="actions">{actions}</div></md-dialog>;
 }
+function CopyButton({ label, text }) {
+  const [done, setDone] = useState("");
+  return <button className="btn" onClick={() => navigator.clipboard.writeText(text).then(() => setDone("Copied"), () => setDone("Could not copy"))}><md-ripple /><Icon svg={done === "Copied" ? doneSvg : copySvg} />{done ? tr(done) : label}</button>;
+}
 function Library({ items, current, disabled, onOpen }) {
   return <nav className="library" aria-label={tr("Recordings")}>
     {items.map(i => <button key={i.key} disabled={disabled} aria-current={i.key === current ? "true" : undefined} onClick={() => onOpen(i)}><md-ripple />
@@ -74,6 +78,8 @@ export default function App() {
   const [live, setLive] = useState({ seconds: 0, paused: false });
   const [lang, setLang] = useState(() => remembered("lang", navigator.language.startsWith("fr") ? "fr" : "en"));
   const [place, setPlace] = useState(() => canShareTab ? remembered("place", "room") : "room");
+  const [from, setFrom] = useState(() => sharesSound ? remembered("from", "tab") : "app");  // online: tab | app
+  const [setup, setSetup] = useState(false);   // the one-time Linux step
   const [items, setItems] = useState([]);      // saved recordings, newest first
   const [item, setItem] = useState(null);      // the open one's entry
   const [note, setNote] = useState(null);      // its transcript: { words, turns, names, seconds, lang, voices, count }
@@ -156,13 +162,15 @@ export default function App() {
   async function record() {
     setPhase("starting"); setHeld(false); setError(""); setLive({ seconds: 0, paused: false }); setHeard({ text: "", open: "" }); setHint(tr("Listening…"));
     try {
-      tape.current = await startRecording({ withTab: place === "online", onDone: process, onPcm: c => preview.current?.push(c),
+      tape.current = await startRecording({ source: place === "online" ? from : "room", onDone: process, onPcm: c => preview.current?.push(c),
         onTick: t => setLive(o => o.seconds === t.seconds && o.paused === t.paused ? o : t) });
       preview.current = livePreview(langNow.current, setHeard, (t, p) => setHint(t && typeof p === "number" ? tr("{0}. Already recording.", t) : t || tr("Listening…")));
-      setPhase("recording"); scrollTo(0, 0);
+      setSetup(false); setPhase("recording"); scrollTo(0, 0);
     } catch (e) {
-      console.error(e); setPhase("idle");
-      setError(e.name === "NotAllowedError" ? tr("Access was refused. Allow the microphone for this site in your browser settings.") : e.message);
+      setPhase("idle");
+      if (e.name === "NeedsSetup") { setSetup(true); if (!linux) setError(tr("This browser can't record the sound of a meeting.")); return; }
+      console.error(e);
+      setError(e.name === "NotFoundError" ? tr("No microphone was found.") : e.name === "NotAllowedError" ? tr("Access was refused. Allow the microphone for this site in your browser settings.") : e.message);
     }
   }
   async function recount(n) {
@@ -244,7 +252,18 @@ export default function App() {
             {canShareTab && <Choice label={tr("Where")} value={place} disabled={!idle} options={[["room", tr("In person")], ["online", tr("Online meeting")]]} onPick={v => { setPlace(v); remember("place", v); }} />}
             <Choice label={tr("Language spoken")} value={lang} disabled={!idle} options={[["fr", "Français"], ["en", "English"]]} onPick={v => { setLang(v); remember("lang", v); }} />
           </div>
-          {place === "online" && <p>{tr("You'll choose the meeting's browser tab next. Turn on its audio.")}</p>}
+          {place === "online" && <>
+            {sharesSound && <Choice label={tr("Where the meeting is")} value={from} disabled={!idle} options={[["tab", tr("In a browser tab")], ["app", tr("In an app, like Discord or Zoom")]]} onPick={v => { setFrom(v); setSetup(false); setError(""); remember("from", v); }} />}
+            {linux && setup ? <div className="setup" id="setup">
+              <p>{tr("Your browser can't hear other apps yet. Run this in a terminal, then record again:")}</p>
+              <code>{LINUX_SETUP}</code>
+              <CopyButton label={tr("Copy the command")} text={LINUX_SETUP} />
+              <p>{tr("It changes nothing permanently. Run it again after a restart, or if you switch to other headphones or speakers.")}</p>
+            </div> : !linux && !sharesSound ? <div className="setup" id="setup">
+              <p><b>{tr("This browser can't record the sound of a meeting.")}</b> {tr("It would only record your microphone. Open this page in Chrome or Edge for online meetings.")}</p>
+              <CopyButton label={tr("Copy the link")} text={location.href} />
+            </div> : <p>{from === "tab" ? tr("You'll choose the meeting's browser tab next. Turn on its audio.") : linux ? tr("Records your microphone and everything this computer plays. Use headphones.") : tr("Next, choose Entire screen and turn on the audio switch. Only the sound is kept. Use headphones.")}</p>}
+          </>}
         </div>}
         <div className="controls">
           {recording ? <button className="side" aria-label={held ? tr("Resume") : tr("Pause")} title={held ? tr("Resume") : tr("Pause")} onClick={hold}><md-ripple /><Icon svg={held ? playSvg : pauseSvg} /></button>

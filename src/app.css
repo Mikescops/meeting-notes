@@ -156,7 +156,7 @@ md-dialog { --md-dialog-container-shape: 36px; max-width: 340px; }
   .brand { font-size: 23px; line-height: 30px; padding: 0 8px; }
   .stage { height: calc(100vh - 32px); margin: 16px 16px 16px 4px; border-radius: 44px; padding: 44px 48px 36px; }
   .stage > * { max-width: 760px; }
-  .at-idle .stage { grid-template-rows: auto; align-content: center; gap: 28px; }
+  .at-idle .stage { height: auto; min-height: calc(100vh - 32px); grid-template-rows: auto; align-content: center; gap: 28px; }
   .at-idle header { justify-items: center; text-align: center; }
   .middle:not(:has(.banner, .live)) { display: none; }
   .at-working .middle { display: grid; }
@@ -188,3 +188,5 @@ md-dialog { --md-dialog-container-shape: 36px; max-width: 340px; }
 .badge svg, button .badge svg { width: 100%; height: 100%; }
 .rail .btn { padding: 0 12px; white-space: nowrap; }
 @media (max-width: 1219px) { .rail .btn { font-size: 15px; gap: 6px; } }
+.setup { display: grid; gap: 12px; justify-items: center; max-width: 560px; padding: 18px 20px; border-radius: 28px; background: color-mix(in srgb, currentColor 7%, transparent); }
+.setup code { width: 100%; padding: 12px 16px; border-radius: 16px; background: var(--md-sys-color-surface); color: var(--md-sys-color-on-surface); font: 13px/20px ui-monospace, monospace; overflow-wrap: anywhere; user-select: all; }
