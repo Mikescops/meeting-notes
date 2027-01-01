@@ -16,7 +16,8 @@ function db(mode, f) {
 const range = k => IDBKeyRange.bound([k, 0], [k, 1e9]);
 
 export const begin = item => db("readwrite", s => s.put(item, item.key));
-export const addChunk = (key, i, data) => db("readwrite", (s, c) => c.put(data, [key, i]));
+// stored as bytes, not as a Blob: Safari refuses Blobs here in private windows
+export const addChunk = async (key, i, blob) => { const bytes = await blob.arrayBuffer(); return db("readwrite", (s, c) => c.put(bytes, [key, i])); };
 export const save = (item, note) => db("readwrite", (s, c, n) => { s.put(item, item.key); n.put(note, item.key); });
 export const loadNote = key => db("readonly", (s, c, n) => n.get(key));
 export const loadAudio = async item => { const parts = await db("readonly", (s, c) => c.getAll(range(item.key))); return parts.length ? new Blob(parts, { type: item.type }) : null; };
