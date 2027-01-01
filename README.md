@@ -24,6 +24,7 @@ To work on it: `npm ci && npm run dev`, then open the address shown.
 
 - `src/App.jsx` the interface (React, Google's Material 3 components); `src/Shapes.jsx` the animated shapes; `src/tokens.css` the colour scheme; `src/engine.js` speech and voices; `src/recorder.js` microphone; `src/recordings.js` storage
 - `public/asr-*.js` and `public/speaker-worker.js` run the models in workers; `public/sw.js` offline use and threads
+- `public/engine/` small engine files, unchanged copies from tinyasr, sherpa-onnx, pyannote and Silero (licences below)
 - Remote files are pinned to exact versions and checked by SHA-256 (list at the top of `src/engine.js`)
 
 ## Licences

@@ -9,6 +9,8 @@ import fileSvg from "@material-symbols/svg-400/rounded/upload_file.svg?raw";
 import copySvg from "@material-symbols/svg-400/rounded/content_copy.svg?raw";
 import shareSvg from "@material-symbols/svg-400/rounded/share.svg?raw";
 import saveSvg from "@material-symbols/svg-400/rounded/download.svg?raw";
+import pauseSvg from "@material-symbols/svg-400/rounded/pause-fill.svg?raw";
+import playSvg from "@material-symbols/svg-400/rounded/play_arrow-fill.svg?raw";
 import doneSvg from "@material-symbols/svg-400/rounded/check.svg?raw";
 import listenSvg from "@material-symbols/svg-400/rounded/volume_up.svg?raw";
 import { Badge, Blob, Wave } from "./Shapes.jsx";
@@ -54,7 +56,9 @@ export default function App() {
   const [copied, setCopied] = useState("");
   const [heard, setHeard] = useState({ text: "", open: "" });  // live preview
   const [hint, setHint] = useState("");
-  const dialog = useRef(null), scroll = useRef(null), tape = useRef(null), preview = useRef(null), file = useRef(null), player = useRef(null), timer = useRef(0), langNow = useRef(lang);
+  const [held, setHeld] = useState(false);     // paused by hand
+  const [playing, setPlaying] = useState(-1);  // the turn being played
+  const dialog = useRef(null), scroll = useRef(null), tape = useRef(null), preview = useRef(null), file = useRef(null), player = useRef(null), stopAt = useRef(Infinity), langNow = useRef(lang);
   langNow.current = lang;
 
   const say = (text, progress = null) => setStatus({ text, progress });
@@ -100,7 +104,7 @@ export default function App() {
     finally { lock?.release?.().catch?.(() => {}); setStatus(null); setPhase("idle"); }
   }
   async function record() {
-    setPhase("starting"); setError(""); setLive({ seconds: 0, paused: false }); setHeard({ text: "", open: "" }); setHint("Listening…");
+    setPhase("starting"); setHeld(false); setError(""); setLive({ seconds: 0, paused: false }); setHeard({ text: "", open: "" }); setHint("Listening…");
     try {
       tape.current = await startRecording({ withTab, onDone: process, onPcm: c => preview.current?.push(c),
         onTick: t => setLive(o => o.seconds === t.seconds && o.paused === t.paused ? o : t) });
@@ -126,78 +130,100 @@ export default function App() {
     a.download = note.blob.name || `meeting-${note.date.toISOString().slice(0, 10)}.${note.blob.type.includes("mp4") ? "m4a" : "webm"}`;
     a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); dealt();
   };
-  const listen = i => {
-    const t = note.turns.filter(t => t.who === i).sort((a, b) => b.end - b.start - a.end + a.start)[0], a = player.current;
-    clearTimeout(timer.current); a.currentTime = t.start; a.play().catch(() => {}); timer.current = setTimeout(() => a.pause(), 6000);
+  // plays from a turn and carries on; until: where to stop
+  const play = (from, until = Infinity) => { const a = player.current; stopAt.current = until; a.currentTime = from + .01; a.play().catch(() => {}); };
+  const listen = i => { const t = note.turns.filter(t => t.who === i).sort((a, b) => b.end - b.start - a.end + a.start)[0]; play(t.start, Math.min(t.end, t.start + 6)); };
+  const follow = () => {
+    const a = player.current; if (a.paused || !note) return setPlaying(-1);
+    if (a.currentTime >= stopAt.current) return a.pause();
+    setPlaying(note.turns.findLastIndex(t => t.start <= a.currentTime));
   };
+  const again = () => { player.current.pause(); setNote(null); setError(""); findSaved(); scrollTo(0, 0); };
+  const hold = () => { tape.current.hold(!held); setHeld(!held); };
 
   const idle = phase === "idle", recording = phase === "recording";
   const people = note ? [...new Set(note.turns.map(t => t.who))].sort((a, b) => a - b) : [];
-  const mode = recording ? "recording" : phase === "working" ? "working" : "idle";
+  const voicesPending = phase === "working" && !!note;
+  const view = recording ? "recording" : note ? "results" : phase === "working" ? "working" : "idle";
+  const message = recording ? (live.paused ? "Interrupted by a call or another app. Stay on this page." : held ? "Paused" : heard.text && hint !== "Listening…" ? hint : "Recording. Keep this page open.") : status?.text;
+  const alerts = <>
+    {error && <div className="banner" role="alert"><p>{error}</p><div className="row"><button className="btn plain" onClick={() => setError("")}><md-ripple />Dismiss</button></div></div>}
+    {saved && idle && !note && <div className="banner" id="saved">
+      <p>You have a recording from {new Date(saved.key).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} that you haven't copied.</p>
+      <div className="row"><button className="btn plain" onClick={() => setAsking(true)}><md-ripple />Delete</button>
+        <button className="btn plain" onClick={async () => process(await rec.load(saved), new Date(saved.key), saved.key)}><md-ripple />Transcribe</button></div>
+    </div>}
+  </>;
   return (
-    <div className="app">
-      <section className={`stage ${mode}${note && mode === "idle" ? " small" : ""}`}>
-        {recording ? <p className="time" role="timer">{clock(live.seconds)}</p> : <h1>{mode === "working" ? "One moment" : note ? "All done" : "Record, then relax"}</h1>}
-        {(recording || (mode === "working" && heard.text && !note)) && <div className="live" ref={scroll} aria-live="off">
-          {heard.text || heard.open ? <p>{heard.text.slice(-6000)} <em>{heard.open}</em></p> : <p className="hint">{hint}</p>}
-        </div>}
-        <button className="rec" aria-label={recording ? "Stop" : "Record"} disabled={!canRecord || phase === "starting" || phase === "working"} onClick={() => recording ? tape.current.stop() : record()}>
-          <Blob mode={mode} level={() => tape.current?.level() ?? 0} />
-          {mode !== "working" && <Icon svg={recording ? stopSvg : micSvg} />}
-        </button>
-        <div className="status" role="status">
-          {recording ? (live.paused ? "Paused by a call or another app. Stay on this page." : heard.text && hint !== "Listening…" ? hint : "Recording. Keep this page open.")
-            : status ? status.text : note ? "Name the speakers, then copy." : "Tap to record"}
+    <>
+      {view !== "results" && <main className={`stage ${view}`}>
+        <header>
+          {recording ? <p className={held ? "time held" : "time"} role="timer">{clock(live.seconds)}</p> : <h1>{view === "working" ? "One moment" : "Meeting notes"}</h1>}
+          {view === "idle" && <p>Everything stays on this device. Let people know before you record them.</p>}
+        </header>
+        <div className="middle">
+          {view === "idle" ? alerts : (heard.text || heard.open || recording) && <div className="live" ref={scroll} aria-live="off">
+            {heard.text || heard.open ? <p>{heard.text.slice(-6000)} <em>{heard.open}</em></p> : <p>{hint}</p>}
+          </div>}
         </div>
-        {!recording && status && <Wave value={status.progress} />}
-        {mode === "idle" && <>
-          <div className="row">
-            <div className="group" role="group" aria-label="Language spoken">
-              {[["fr", "Français"], ["en", "English"]].map(([v, t]) => <button key={v} aria-pressed={lang === v} disabled={!idle} onClick={() => { setLang(v); try { localStorage.setItem("lang", v); } catch {} }}><md-ripple />{t}</button>)}
-            </div>
-            <button className="btn" disabled={!idle} onClick={() => file.current.click()}><md-ripple /><Icon svg={fileSvg} />Open a file</button>
-          </div>
+        {view === "idle" && <div className="options">
           {canShareTab && <label className="switch"><md-switch selected={withTab} disabled={!idle} onInput={e => setWithTab(e.target.selected)} />Online meeting: also record a browser tab</label>}
-        </>}
-        <input ref={file} id="file" type="file" accept="audio/*,video/*" hidden onChange={e => { const f = e.target.files[0]; e.target.value = ""; if (f) process(f, new Date(f.lastModified), null); }} />
-      </section>
+          <div className="group" role="group" aria-label="Language spoken">
+            {[["fr", "Français"], ["en", "English"]].map(([v, t]) => <button key={v} aria-pressed={lang === v} disabled={!idle} onClick={() => { setLang(v); try { localStorage.setItem("lang", v); } catch {} }}><md-ripple />{t}</button>)}
+          </div>
+        </div>}
+        <div className="controls">
+          {recording ? <button className="side" aria-label={held ? "Resume" : "Pause"} onClick={hold}><md-ripple /><Icon svg={held ? playSvg : pauseSvg} /></button>
+            : view === "idle" && <button className="side" aria-label="Open an audio file" title="Open an audio file" disabled={!idle} onClick={() => file.current.click()}><md-ripple /><Icon svg={fileSvg} /></button>}
+          <button className="rec" aria-label={recording ? "Stop" : "Record"} disabled={!canRecord || !(idle || recording)} onClick={() => recording ? tape.current.stop() : record()}>
+            <Blob mode={recording && held ? "idle" : view} level={() => tape.current?.level() ?? 0} />
+            {view !== "working" && <Icon svg={recording ? stopSvg : micSvg} />}
+          </button>
+        </div>
+        <div className="status" role="status">{message || "Tap to record"}</div>
+        {view === "working" && status && <Wave value={status.progress} />}
+      </main>}
+      <input ref={file} id="file" type="file" accept="audio/*,video/*" hidden onChange={e => { const f = e.target.files[0]; e.target.value = ""; if (f) process(f, new Date(f.lastModified), null); }} />
 
-      {error && <div className="banner" role="alert"><p>{error}</p><div className="row"><button className="btn plain" onClick={() => setError("")}><md-ripple />Dismiss</button></div></div>}
-      {saved && idle && <div className="banner" id="saved">
-        <p>Recording from {new Date(saved.key).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} not copied yet</p>
-        <div className="row"><button className="btn plain" onClick={() => setAsking(true)}><md-ripple />Delete</button>
-          <button className="btn plain" onClick={async () => process(await rec.load(saved), new Date(saved.key), saved.key)}><md-ripple />Transcribe</button></div>
-      </div>}
-
-      {note && <div className="results">
+      {view === "results" && <main className="results">
+        <header>
+          <h1>{voicesPending ? "Almost there" : "All done"}</h1>
+          <p>{note.date.toLocaleString([], { dateStyle: "long", timeStyle: "short" })}, {clock(note.seconds)} long</p>
+          {voicesPending && <div className="pending" role="status"><p>{status?.text}</p><p>You can already read and copy.</p><Wave value={status?.progress ?? null} /></div>}
+        </header>
+        {alerts}
         {note.voices && <section className="people" id="who">
-          <h2>Who spoke</h2>
-          {people.map(i => <div className="person" key={i}>
+          <h2>Who spoke?</h2>
+          {people.map(i => <div className={`person c${i % 6}`} key={i}>
             <Badge index={i}>{initial(i)}</Badge>
-            <input value={names[i] || ""} placeholder={`Speaker ${i + 1}`} aria-label={`Name of speaker ${i + 1}`} onChange={e => { const v = e.target.value; setNames(o => ({ ...o, [i]: v })); }} />
+            <input id={`name-${i}`} value={names[i] || ""} placeholder={`Name speaker ${i + 1}`} aria-label={`Name of speaker ${i + 1}`} enterKeyHint="next" autoComplete="off"
+              onKeyDown={e => { if (e.key === "Enter") (document.getElementById(`name-${i + 1}`) || e.target)[i + 1 < people.length ? "focus" : "blur"](); }}
+              onChange={e => { const v = e.target.value; setNames(o => ({ ...o, [i]: v })); }} />
             <button className="round" aria-label={`Listen to speaker ${i + 1}`} onClick={() => listen(i)}><md-ripple /><Icon svg={listenSvg} /></button>
           </div>)}
-          <p className="soft">Voices merged or split? Say how many people spoke.</p>
-          <div className="group" role="group" aria-label="Number of people">
-            {[0, 1, 2, 3, 4, 5, 6, 7, 8].map(n => <button key={n} aria-pressed={count === n} disabled={!idle} onClick={() => n !== count && recount(n)} style={{ paddingInline: 16 }}><md-ripple />{n || "Auto"}</button>)}
-          </div>
+          <details><summary>Wrong number of people?</summary>
+            <div className="group" role="group" aria-label="Number of people">
+              {[0, 1, 2, 3, 4, 5, 6, 7, 8].map(n => <button key={n} aria-pressed={count === n} disabled={!idle} onClick={() => n !== count && recount(n)}><md-ripple />{n || "Auto"}</button>)}
+            </div>
+          </details>
         </section>}
-        <section className="turns" id="text">
-          <h2>Transcript</h2>
-          {note.turns.map((t, k) => <div key={k} style={{ "--i": k }} className={`turn c${t.who % 6}${people.length > 1 ? "" : " solo"}`}>
-            {people.length > 1 && <Badge index={t.who}>{initial(t.who)}</Badge>}
-            <div className="bubble"><p>{people.length > 1 && name(t.who)}<small>{clock(t.start)}</small></p><p>{t.text}</p></div>
-          </div>)}
+        <section className="turns" id="text" aria-label="Transcript">
+          {note.turns.map((t, k) => <article key={k} style={{ "--i": k }} className={`turn c${t.who % 6}${playing === k ? " on" : ""}`}>
+            <div className="top">
+              {people.length > 1 && <button className="name" onClick={() => document.getElementById(`name-${t.who}`)?.focus()} title="Change the name"><Badge index={t.who}>{initial(t.who)}</Badge>{name(t.who)}</button>}
+              <button className="play" aria-label={`${playing === k ? "Pause" : "Play from"} ${clock(t.start)}`} onClick={() => playing === k ? player.current.pause() : play(t.start)}><md-ripple />{clock(t.start)}<Icon svg={playing === k ? pauseSvg : playSvg} /></button>
+            </div>
+            <p>{t.text}</p>
+          </article>)}
         </section>
-      </div>}
-      {!recording && <p className="soft">Audio stays on this device: transcription runs in your browser. Keep this page open and the screen on while recording. Ask everyone before you record them.</p>}
-
-      {note && !recording && <div className="bar" role="toolbar" aria-label="Transcript">
-        <button className={copied ? "btn done" : "btn"} id="copy" onClick={copy}><md-ripple /><Icon svg={copied === "Copied" ? doneSvg : copySvg} /><span aria-live="polite">{copied || "Copy for Claude"}</span></button>
-        {navigator.share && <button className="round" aria-label="Share" onClick={share}><md-ripple /><Icon svg={shareSvg} /></button>}
-        <button className="round" aria-label="Save the audio" onClick={saveAudio}><md-ripple /><Icon svg={saveSvg} /></button>
-      </div>}
-      <audio ref={player} id="player" />
+        <div className="bar" role="toolbar" aria-label="Transcript">
+          <button className="round" aria-label="New recording" title="New recording" disabled={!idle} onClick={again}><md-ripple /><Icon svg={micSvg} /></button>
+          <button className={copied ? "btn done" : "btn"} id="copy" onClick={copy}><md-ripple /><Icon svg={copied === "Copied" ? doneSvg : copySvg} /><span aria-live="polite">{copied || "Copy for Claude"}</span></button>
+          {navigator.share && <button className="round" aria-label="Share" title="Share" onClick={share}><md-ripple /><Icon svg={shareSvg} /></button>}
+          <button className="round" aria-label="Save the audio" title="Save the audio" onClick={saveAudio}><md-ripple /><Icon svg={saveSvg} /></button>
+        </div>
+      </main>}
+      <audio ref={player} id="player" onTimeUpdate={follow} onPlay={follow} onPause={() => setPlaying(-1)} />
       <md-dialog open={asking} ref={dialog}>
         <div slot="headline">Delete this recording?</div>
         <div slot="content">It has not been copied or saved. This cannot be undone.</div>
@@ -206,6 +232,6 @@ export default function App() {
           <md-text-button onClick={async () => { setAsking(false); await rec.remove(saved.key); findSaved(); }}>Delete</md-text-button>
         </div>
       </md-dialog>
-    </div>
+    </>
   );
 }

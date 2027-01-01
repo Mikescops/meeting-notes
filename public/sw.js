@@ -9,7 +9,7 @@ self.addEventListener("fetch", e => {
   e.respondWith((async () => {
     const c = await caches.open(CACHE);
     let res;
-    try { res = await fetch(r); if (res.ok) c.put(r, res.clone()); }
+    try { res = await fetch(r); if (res.ok && !r.url.includes("/engine/")) c.put(r, res.clone()); }
     catch (err) { res = await c.match(r, { ignoreSearch: true }); if (!res) throw err; }
     const h = new Headers(res.headers);
     h.set("Cross-Origin-Opener-Policy", "same-origin");

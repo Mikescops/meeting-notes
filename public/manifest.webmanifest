@@ -1,1 +1,1 @@
-{"name": "Meeting notes", "short_name": "Meeting", "start_url": "./", "scope": "./", "display": "standalone", "background_color": "#e0e0ff", "theme_color": "#e0e0ff", "icons": [{"src": "icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}]}
+{"name": "Meeting notes", "short_name": "Meeting", "start_url": "./", "scope": "./", "display": "standalone", "background_color": "#e7e6fc", "theme_color": "#e7e6fc", "icons": [{"src": "icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}]}

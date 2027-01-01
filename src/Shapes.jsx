@@ -26,13 +26,13 @@ export function Blob({ mode, level }) {
     go(...(mode === "recording" ? [12, .045] : mode === "working" ? LOADING[0] : [9, .05])); s.next = 0;
     const frame = time => {
       const dt = Math.min(.05, (time - last) / 1000); last = time;
-      if (mode === "working" && (s.next += dt) > .75) { s.next = 0; go(...LOADING[++s.k % LOADING.length]); }
+      if (mode === "working" && (s.next += dt) > 1.1) { s.next = 0; go(...LOADING[++s.k % LOADING.length]); }
       // springs: the morph and the size overshoot a little, then settle
-      s.v += ((1 - s.t) * 170 - s.v * 17) * dt; s.t += s.v * dt;
+      s.v += ((1 - s.t) * 110 - s.v * 16) * dt; s.t += s.v * dt;
       s.loud += ((mode === "recording" ? level() : 0) - s.loud) * Math.min(1, dt * 14);
       const target = mode === "recording" ? .8 + s.loud * .2 : mode === "working" ? .72 : .9;
-      s.sv += ((target - s.size) * 210 - s.sv * 16) * dt; s.size += s.sv * dt;
-      s.spin += dt * (mode === "recording" ? .35 + s.loud * 2.2 : mode === "working" ? 1.9 : .16);
+      s.sv += ((target - s.size) * 130 - s.sv * 17) * dt; s.size += s.sv * dt;
+      s.spin += dt * (mode === "recording" ? .2 + s.loud * .9 : mode === "working" ? 1 : .1);
       const [n0, a0] = s.from, extra = 1 + s.loud * 1.3;
       path.current?.setAttribute("d", outline(th => s.size * (radius(th + s.spin, n0, a0 * extra) * (1 - s.t) + radius(th + s.spin, s.n, s.a * extra) * s.t)));
       if (!calm.matches) raf = requestAnimationFrame(frame);
