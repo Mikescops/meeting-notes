@@ -15,14 +15,15 @@ To work on it: `npm ci && npm run dev`, then open the address shown.
 
 ## Know before you rely on it
 
-- A web page cannot record with the screen locked. For that, use the phone's own recorder and open the file here.
-- The first use downloads about 85 MB (speech model and voice model), then it is kept in the browser.
-- Recordings are saved in the browser every 5 seconds and offered again if the page closes. One that was copied, shared or saved is removed when the next recording starts.
-- Online meetings: on a computer, tick "also record a browser tab" and share the meeting's tab with its audio.
+- A web page cannot record with the phone locked. For that, use the phone's own recorder and open the file here.
+- The first use downloads about 80 MB (speech model and voice model), then it is kept in the browser and works offline.
+- Recordings, transcripts and names are kept in this browser only, until you delete them. Clearing the site's data removes them, and they don't sync between devices. On an iPhone, add the page to the home screen: Safari may clear data of sites it hasn't seen for a while.
+- Online meetings: on a computer, choose "Online meeting", then share the meeting's browser tab with its audio. Use headphones, or the others are heard twice.
+- On a computer: Space records, stops and plays; audio files can be dropped anywhere.
 
 ## Files
 
-- `src/App.jsx` the interface (React, Google's Material 3 components); `src/Shapes.jsx` the animated shapes; `src/tokens.css` the colour scheme; `src/engine.js` speech and voices; `src/recorder.js` microphone; `src/recordings.js` storage
+- `src/App.jsx` the interface (React, Google's Material 3 components); `src/Shapes.jsx` the animated shapes; `src/tokens.css` the colour scheme; `src/engine.js` speech and voices; `src/recorder.js` microphone; `src/recordings.js` storage; `src/text.js` French and English
 - `public/asr-*.js` and `public/speaker-worker.js` run the models in workers; `public/sw.js` offline use and threads
 - `public/engine/` small engine files, unchanged copies from tinyasr, sherpa-onnx, pyannote and Silero (licences below)
 - Remote files are pinned to exact versions and checked by SHA-256 (list at the top of `src/engine.js`)

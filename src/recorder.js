@@ -1,9 +1,10 @@
 import * as rec from "./recordings.js";
+import { tr } from "./text.js";
 
 const keepAwakeOnce = async () => { try { return await navigator.wakeLock.request("screen"); } catch { return null; } };
 export { keepAwakeOnce as keepAwake };
 
-// Starts recording. withTab: also record a shared browser tab. onTick({ seconds, paused }); onPcm(16 kHz chunk); onDone(blob, date, key).
+// Starts recording. withTab: also record a shared browser tab. onTick({ seconds, paused }); onPcm(16 kHz chunk); onDone(blob, item, kept).
 // Returns { stop(), level(), hold(yes) }: hold pauses and resumes.
 export async function startRecording({ withTab, onTick, onPcm, onDone }) {
   const streams = [], off = () => streams.forEach(s => s.getTracks().forEach(t => t.stop()));
@@ -12,7 +13,7 @@ export async function startRecording({ withTab, onTick, onPcm, onDone }) {
     if (withTab) {
       const s = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: { suppressLocalAudioPlayback: false } });
       streams.push(s);
-      if (!s.getAudioTracks().length) throw new Error("No sound was shared. Choose the meeting's tab and turn on tab audio.");
+      if (!s.getAudioTracks().length) throw new Error(tr("No sound was shared. Choose the meeting's tab and turn on tab audio."));
     }
     streams.push(await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: withTab, noiseSuppression: withTab, autoGainControl: true } }));
     await ctx.resume();
@@ -28,9 +29,9 @@ export async function startRecording({ withTab, onTick, onPcm, onDone }) {
   }).catch(e => console.warn("no live preview", e));
   const type = ["audio/webm;codecs=opus", "audio/mp4"].find(t => MediaRecorder.isTypeSupported(t));
   const mr = new MediaRecorder(out.stream, { mimeType: type, audioBitsPerSecond: 48000 });
-  const key = Date.now(), parts = [];
+  const key = Date.now(), parts = [], item = { key, date: key, type: mr.mimeType };
   let lock = await keepAwakeOnce(), safe = true, before = 0, since = Date.now();
-  try { await rec.removeDone(); await rec.begin(key, mr.mimeType); navigator.storage?.persist?.(); } catch { safe = false; }
+  try { await rec.begin(item); navigator.storage?.persist?.(); } catch { safe = false; }
   mr.ondataavailable = e => {
     if (!e.data.size) return;
     parts.push(e.data);
@@ -44,7 +45,7 @@ export async function startRecording({ withTab, onTick, onPcm, onDone }) {
   const timer = setInterval(() => onTick({ seconds: Math.floor((before + (held ? 0 : Date.now() - since)) / 1000), paused: ctx.state !== "running" }), 250);
   mr.onstop = () => {
     clearInterval(timer); document.removeEventListener("visibilitychange", back); off(); ctx.close(); lock?.release?.().catch?.(() => {});
-    onDone(new Blob(parts, { type: mr.mimeType }), new Date(key), safe ? key : null);
+    onDone(new Blob(parts, { type: mr.mimeType }), item, safe);
   };
   const stop = () => { if (mr.state !== "inactive") mr.stop(); };
   for (const s of streams) for (const t of s.getAudioTracks()) t.onended = stop;  // mic unplugged, or sharing stopped

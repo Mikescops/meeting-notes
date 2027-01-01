@@ -1,4 +1,4 @@
-// Who spoke when: sherpa-onnx (Apache-2.0) in WebAssembly. Keeps the audio so it can be run again with another head count.
+// Who spoke when: sherpa-onnx (Apache-2.0) in WebAssembly. 
 // The npm build of sherpa-onnx reads its two model files through Node's fs. This is the small part of Node it needs,
 // with the files held in memory.
 const files = {}, open = {}; let nextFd = 10;
@@ -32,7 +32,7 @@ self.process = { versions: { node: "20.0.0" }, argv: [], env: {}, platform: "lin
 self.__filename = "/worker.js"; self.__dirname = "/"; self.module = { exports: {} }; self.exports = self.module.exports;
 self.require = n => ({ fs, path, crypto: { randomFillSync: v => crypto.getRandomValues(v) } })[n.replace("node:", "")] || {};
 
-let mod, pcm;
+let mod;
 onmessage = async ev => {
   const m = ev.data;
   try {
@@ -45,13 +45,12 @@ onmessage = async ev => {
       mod = await Module({ wasmBinary: m.wasm, print() {}, printErr() {} });
       postMessage({ type: "ready" });
     } else if (m.type === "run") {
-      if (m.pcm) pcm = m.pcm;
       const d = new OfflineSpeakerDiarization({
         segmentation: { pyannote: { model: "/segmentation.onnx", windowShiftRatio: 0.5 } },
         embedding: { model: "/voice.onnx" },
         clustering: { numClusters: m.people || -1, threshold: 0.7 },
       }, mod);
-      try { postMessage({ type: "segments", segments: d.process(pcm) }); } finally { d.free(); }
+      try { postMessage({ type: "segments", segments: d.process(m.pcm) }); } finally { d.free(); }
     }
   } catch (e) { postMessage({ type: "error", text: String(e && e.message || e) }); }
 };

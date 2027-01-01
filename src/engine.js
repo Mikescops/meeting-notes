@@ -1,4 +1,6 @@
 // Speech and voices, without any interface. say(text, progress): progress is 0..1, or null when unknown.
+import { tr } from "./text.js";
+
 // Small engine files ship with the site (public/engine). Large models come from public hosts, each with a second source.
 // Versions are pinned, and a file whose SHA-256 doesn't match is refused.
 const HF = "https://huggingface.co/", TINY = HF + "TelegramMessenger/TinyASR/resolve/688bb321efd4609a4ff1378647faba0a6ce4e48e/models/";
@@ -42,7 +44,7 @@ async function get(name, onBytes = () => {}) {
         break;
       } catch (e) {
         onBytes(-got);
-        if (i >= urls.length * 3 - 1) throw new Error(`A download failed (${e.message}). Check the connection and try again`);
+        if (i >= urls.length * 3 - 1) throw new Error(tr("A download failed ({0}). Check the connection and try again.", e.message));
         if ((i + 1) % urls.length === 0) await new Promise(ok => setTimeout(ok, 2000 * (i + 1)));
       }
     }
@@ -57,8 +59,8 @@ async function get(name, onBytes = () => {}) {
 async function getAll(names, label, say) {
   let missing = 0, got = 0;
   for (const n of names) if (!await caches.match(new URL(FILES[n][0][0], location.href).href).catch(() => null)) missing += FILES[n][1];
-  const show = n => { got += n; if (missing) say(`${label} (first time only): ${(got / 1e6).toFixed(0)} of ${(missing / 1e6).toFixed(0)} MB`, Math.min(1, got / missing)); };
-  if (missing) show(0); else say("Loading…", null);
+  const show = n => { got += n; if (missing) say(tr("{0} (first time only): {1} of {2} MB", tr(label), (got / 1e6).toFixed(0), (missing / 1e6).toFixed(0)), Math.min(1, got / missing)); };
+  if (missing) show(0); else say(tr("Loading…"), null);
   return Promise.all(names.map(n => get(n, show)));
 }
 
@@ -89,8 +91,8 @@ async function loadSpeech(lang, say) {
 }
 export async function transcribe(pcm, lang, say) {
   const w = await speech(lang, say);
-  say("Transcribing…", 0);
-  return ask(w, { type: "file", file: lang, lang, pcm }, [pcm.buffer], "words", m => say("Transcribing…", m.done));
+  say(tr("Transcribing…"), 0);
+  return ask(w, { type: "file", file: lang, lang, pcm }, [pcm.buffer], "words", m => say(tr("Transcribing…"), m.done));
 }
 // Words while recording: a quick first pass. onText({ text, open }): text is settled, open may still change.
 // Audio waits while the model loads. Falling 20 s behind afterwards means the device is too slow, so it gives up.
@@ -105,7 +107,7 @@ export function livePreview(lang, onText, onNote) {
     w.onmessage = e => {
       const m = e.data;
       if (over) return;
-      if (m.type === "error") return quit("Live preview stopped. Your recording goes on.");
+      if (m.type === "error") return quit(tr("Live preview stopped. Your recording goes on."));
       if (m.type !== "live") return;
       late -= m.samples;
       for (const v of m.events) {
@@ -117,9 +119,9 @@ export function livePreview(lang, onText, onNote) {
     w.postMessage({ type: "live-start", file: lang, lang });
     onNote(""); late = -queue.reduce((n, c) => n + c.length, 0);  // the wait for the model doesn't count
     queue.forEach(send); queue = [];
-  }).catch(() => { if (!over) quit("No live preview. Your recording goes on."); });
+  }).catch(() => { if (!over) quit(tr("No live preview. Your recording goes on.")); });
   return {
-    push(pcm) { if (over) return; if (!w) queue.push(pcm); else if (late > 320000) quit("This device is too slow for the live preview. Your recording goes on."); else send(pcm); },
+    push(pcm) { if (over) return; if (!w) queue.push(pcm); else if (late > 320000) quit(tr("This device is too slow for the live preview. Your recording goes on.")); else send(pcm); },
     stop() { over = true; queue = []; },
   };
 }
@@ -131,7 +133,7 @@ export async function separate(pcm, people, say, onStart) {
     speakers = w;
   }
   onStart();
-  return (await ask(speakers, { type: "run", pcm, people }, pcm ? [pcm.buffer] : [], "segments")).segments;
+  return (await ask(speakers, { type: "run", pcm, people }, [pcm.buffer], "segments")).segments;
 }
 // frees the recognizer's memory; the model reloads from the browser's cache next time
 export function freeSpeech() { asr?.terminate(); asr = null; loading = {}; }

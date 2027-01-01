@@ -1,16 +1,24 @@
-// recordings go to IndexedDB every 5 seconds, so a crash or a closed tab loses almost nothing
+// Everything is kept in this browser (IndexedDB). "rec": one small entry per recording { key, type, date, title, seconds,
+// people, ready }. "chunks": its audio, written every 5 seconds so a crash loses almost nothing. "notes": its transcript.
 let dbp;
 function db(mode, f) {
-  dbp ||= new Promise((ok, no) => { const r = indexedDB.open("meeting", 1); r.onupgradeneeded = () => { r.result.createObjectStore("rec"); r.result.createObjectStore("chunks"); }; r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
-  return dbp.then(d => new Promise((ok, no) => { const t = d.transaction(["rec", "chunks"], mode); const r = f(t.objectStore("rec"), t.objectStore("chunks")); t.oncomplete = () => ok(r?.result); t.onerror = t.onabort = () => no(t.error); }));
+  dbp ||= new Promise((ok, no) => {
+    const r = indexedDB.open("meeting", 2);
+    r.onupgradeneeded = () => { for (const n of ["rec", "chunks", "notes"]) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n); };
+    r.onsuccess = () => { r.result.onversionchange = () => { r.result.close(); dbp = null; }; ok(r.result); };
+    r.onerror = () => no(r.error);
+  });
+  return dbp.then(d => new Promise((ok, no) => {
+    const t = d.transaction(["rec", "chunks", "notes"], mode), r = f(t.objectStore("rec"), t.objectStore("chunks"), t.objectStore("notes"));
+    t.oncomplete = () => ok(r?.result); t.onerror = t.onabort = () => no(t.error);
+  }));
 }
 const range = k => IDBKeyRange.bound([k, 0], [k, 1e9]);
-async function drop(k) { await db("readwrite", (s, c) => { s.delete(k); c.delete(range(k)); }); }
 
-export const begin = (key, type) => db("readwrite", s => s.put({ key, type }, key));
+export const begin = item => db("readwrite", s => s.put(item, item.key));
 export const addChunk = (key, i, data) => db("readwrite", (s, c) => c.put(data, [key, i]));
-export const markDone = key => db("readwrite", s => s.put({ key, done: true }, key));
-export const load = async r => new Blob(await db("readonly", (s, c) => c.getAll(range(r.key))), { type: r.type });
-export const remove = drop;
-export async function removeDone() { for (const r of await db("readonly", s => s.getAll())) if (r.done) await drop(r.key); }
-export async function pending() { return (await db("readonly", s => s.getAll())).filter(r => !r.done).sort((a, b) => b.key - a.key)[0] || null; }
+export const save = (item, note) => db("readwrite", (s, c, n) => { s.put(item, item.key); n.put(note, item.key); });
+export const loadNote = key => db("readonly", (s, c, n) => n.get(key));
+export const loadAudio = async item => { const parts = await db("readonly", (s, c) => c.getAll(range(item.key))); return parts.length ? new Blob(parts, { type: item.type }) : null; };
+export const remove = key => db("readwrite", (s, c, n) => { s.delete(key); c.delete(range(key)); n.delete(key); });
+export const list = async () => (await db("readonly", s => s.getAll())).sort((a, b) => (b.date || b.key) - (a.date || a.key));
