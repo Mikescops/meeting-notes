@@ -18,7 +18,7 @@ h1 { font-size: clamp(36px, 10.4vw, 56px); line-height: 1; }
 .rail, .only-desk.only-desk { display: none; }
 
 /* one full screen; what you press sits at the bottom, under the thumb */
-.stage { height: 100svh; min-height: 540px; padding: calc(28px + env(safe-area-inset-top)) 24px calc(24px + env(safe-area-inset-bottom)); display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto auto auto; gap: 18px; justify-items: center; color: var(--md-sys-color-on-primary-container); background: var(--md-sys-color-primary-container); transition: background .6s, color .6s; }
+.stage { height: 100svh; min-height: 540px; padding: calc(28px + env(safe-area-inset-top)) 24px calc(24px + env(safe-area-inset-bottom)); display: grid; grid-template-rows: auto minmax(0, 1fr); grid-auto-rows: auto; gap: 18px; justify-items: center; color: var(--md-sys-color-on-primary-container); background: var(--md-sys-color-primary-container); transition: background .6s, color .6s; }
 .stage > * { width: 100%; max-width: 680px; }
 .at-recording .stage { background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
 .at-working .stage { background: var(--md-sys-color-tertiary-container); color: var(--md-sys-color-on-tertiary-container); }
@@ -190,3 +190,8 @@ md-dialog { --md-dialog-container-shape: 36px; max-width: 340px; }
 @media (max-width: 1219px) { .rail .btn { font-size: 15px; gap: 6px; } }
 .setup { display: grid; gap: 12px; justify-items: center; max-width: 560px; padding: 18px 20px; border-radius: 28px; background: color-mix(in srgb, currentColor 7%, transparent); }
 .setup code { width: 100%; padding: 12px 16px; border-radius: 16px; background: var(--md-sys-color-surface); color: var(--md-sys-color-on-surface); font: 13px/20px ui-monospace, monospace; overflow-wrap: anywhere; user-select: all; }
+.stage .meters { display: grid; gap: 8px; max-width: 460px; font-weight: 600; font-size: 15px; }
+.meters div { display: grid; grid-template-columns: 72px 1fr; align-items: center; gap: 12px; }
+.meters i { height: 12px; border-radius: 6px; overflow: hidden; background: color-mix(in srgb, currentColor 12%, transparent); }
+.meters b { display: block; height: 100%; border-radius: 6px; background: var(--md-sys-color-secondary); transform: scaleX(0); transform-origin: left; transition: transform .12s linear; }
+.meters p { font-weight: 500; padding: 12px 16px; border-radius: 18px; background: var(--md-sys-color-tertiary-container); color: var(--md-sys-color-on-tertiary-container); }

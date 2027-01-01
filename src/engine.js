@@ -139,7 +139,20 @@ export async function separate(pcm, people, say, onStart) {
 export function freeSpeech() { asr?.terminate(); asr = null; loading = {}; }
 export function freeVoices() { speakers?.terminate(); speakers = null; }
 // ---- words + voices -> turns ----
-export function toTurns(words, segs) {
+// Which words are yours, from a recording with the microphone and the meeting on separate channels. A microphone also picks
+// up loudspeakers, so this first measures how much of the meeting usually leaks into it; you are speaking when the
+// microphone is clearly louder than that leak. silent: nothing came from the meeting.
+export function whoseWords(mic, far) {
+  const STEP = 800;  // 50 ms
+  const loudness = x => Float32Array.from({ length: Math.ceil(x.length / STEP) }, (_, i) => { let t = 0; const z = Math.min(x.length, (i + 1) * STEP); for (let j = i * STEP; j < z; j++) t += x[j] * x[j]; return Math.sqrt(t / STEP); });
+  const at = (e, q) => e.length ? Float32Array.from(e).sort()[Math.floor((e.length - 1) * q)] : 0;
+  const a = loudness(mic), b = loudness(far), usual = Math.max(.004, at(a, .95)), active = Math.max(.002, at(b, .95) * .3);
+  const leak = Math.max(.15, at(a.map((v, i) => b[i] > active ? v / b[i] : -1).filter(v => v >= 0), .5));
+  const over = (e, w) => { let t = 0, n = 0; for (let i = Math.floor(w.start * 20); i <= w.end * 20 && i < e.length; i++) { t += e[i]; n++; } return n ? t / n : 0; };
+  return { mine: w => { const m = over(a, w); return m > usual * .2 && m > 2.5 * leak * over(b, w); }, silent: !b.some(v => v > .002) };
+}
+// mine: optional, tells your own words; you are then speaker 0, whatever the voices say
+export function toTurns(words, segs, mine) {
   const near = w => {
     let best = null, d = Infinity;
     for (const s of segs) { const g = Math.max(s.start - w.end, w.start - s.end); if (g < d) { d = g; best = s.speaker; } }  // most negative: most overlap
@@ -147,7 +160,7 @@ export function toTurns(words, segs) {
   };
   const sentences = []; let cur = [];
   words.forEach((w, i) => {
-    cur.push({ ...w, who: segs.length ? near(w) : 0 });
+    cur.push({ ...w, who: mine?.(w) ? -1 : segs.length ? near(w) : 0 });
     const n = words[i + 1];
     if (!n || (/[.?!…]["»)]?$/.test(w.text) && !/^["»)]/.test(n.text)) || n.start - w.end > 1.2) { sentences.push(cur); cur = []; }
   });
@@ -164,6 +177,6 @@ export function toTurns(words, segs) {
     const t = turns.at(-1);
     if (t && t.who === r.who && r.words[0].start - t.words[0].start < 90) t.words.push(...r.words); else turns.push({ who: r.who, words: [...r.words] });
   }
-  const order = [...new Set(turns.map(t => t.who))];  // numbered as they first speak
+  const order = [...new Set(turns.map(t => t.who))].sort((a, b) => (b === -1) - (a === -1));  // you, then the others as they first speak
   return turns.map(t => ({ who: order.indexOf(t.who), start: t.words[0].start, end: t.words.at(-1).end, text: t.words.map((w, i) => (i && !w.join ? " " : "") + w.text).join("") }));
 }

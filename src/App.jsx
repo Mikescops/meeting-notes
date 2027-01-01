@@ -14,7 +14,7 @@ import saveSvg from "@material-symbols/svg-400/rounded/download.svg?raw";
 import binSvg from "@material-symbols/svg-400/rounded/delete.svg?raw";
 import listenSvg from "@material-symbols/svg-400/rounded/volume_up.svg?raw";
 import { Badge, Blob as Shape, Wave } from "./Shapes.jsx";
-import { clock, freeSpeech, freeVoices, livePreview, separate, toTurns, transcribe } from "./engine.js";
+import { clock, freeSpeech, freeVoices, livePreview, separate, toTurns, transcribe, whoseWords } from "./engine.js";
 import { keepAwake, linux, LINUX_SETUP, sharesSound, startRecording } from "./recorder.js";
 import * as rec from "./recordings.js";
 import { tr } from "./text.js";
@@ -30,14 +30,17 @@ const when = (d, dateStyle = "medium") => new Date(d).toLocaleString([], { dateS
 const voicesIn = turns => [...new Set(turns.map(t => t.who))].sort((a, b) => a - b);
 const headcount = n => n === 1 ? tr("1 person") : tr("{0} people", n);
 
-async function readAudio(blob) {
+// split: microphone left, meeting right. Gives { pcm } to transcribe, { far } to find voices in, and mine(word) for your own words.
+async function readAudio(blob, split) {
   let a;
   try { a = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(await blob.arrayBuffer()); }
   catch { throw new Error(tr("This browser can't read that audio file. Try M4A, MP3 or WAV.")); }
-  const pcm = a.getChannelData(0).slice();
-  if (a.numberOfChannels > 1) { const r = a.getChannelData(1); for (let i = 0; i < pcm.length; i++) pcm[i] = (pcm[i] + r[i]) / 2; }
-  return { pcm, seconds: a.duration };
+  const left = a.getChannelData(0), right = a.numberOfChannels > 1 ? a.getChannelData(1) : null, pcm = left.slice();
+  if (right) for (let i = 0; i < pcm.length; i++) pcm[i] = split ? Math.max(-1, Math.min(1, left[i] + right[i])) : (left[i] + right[i]) / 2;
+  const sides = split && right ? whoseWords(left, right) : {};
+  return { pcm, seconds: a.duration, far: sides.mine && !sides.silent ? right.slice() : null, ...sides };
 }
+const named = (turns, me) => me && turns.some(t => t.who === 0) ? { 0: tr("Me") } : {};
 
 // the prompt follows the language that was spoken, not the interface
 function textForClaude({ lang, seconds, turns, names }, { title, date }) {
@@ -57,6 +60,22 @@ function Dialog({ open, onClose, title, children, actions }) {
   const ref = useRef(null), close = useRef(onClose); close.current = onClose;
   useEffect(() => { const d = ref.current, f = e => e.target === d && close.current(); d.addEventListener("closed", f); return () => d.removeEventListener("closed", f); }, []);
   return <md-dialog ref={ref} open={open}><div slot="headline">{title}</div><div slot="content">{children}</div><div slot="actions">{actions}</div></md-dialog>;
+}
+// what each side is giving while an online meeting is recorded, with advice when the meeting stays silent
+function Meters({ levels }) {
+  const bars = useRef([]), quiet = useRef(0), [silent, setSilent] = useState(false);
+  useEffect(() => {
+    const iv = setInterval(() => {
+      const now = levels();
+      now.forEach((v, i) => { const b = bars.current[i]; if (b) b.style.transform = `scaleX(${Math.min(1, Math.sqrt(v) * 1.15).toFixed(3)})`; });
+      quiet.current = now[1] > .003 ? 0 : quiet.current + 1; setSilent(quiet.current > 100);
+    }, 100);
+    return () => clearInterval(iv);
+  }, []);
+  return <div className="meters">
+    {[tr("Me"), tr("Meeting")].map((t, i) => <div key={t}><span>{t}</span><i><b ref={e => { bars.current[i] = e; }} /></i></div>)}
+    {silent && <p>{tr("Nothing heard from the meeting for 10 seconds. If people are talking, check that the meeting app plays on the computer's default output. In Discord: Settings, Voice & Video, Output device.")}</p>}
+  </div>;
 }
 function CopyButton({ label, text }) {
   const [done, setDone] = useState("");
@@ -92,7 +111,7 @@ export default function App() {
   const [held, setHeld] = useState(false);     // paused by hand
   const [playing, setPlaying] = useState(-1);  // the turn being played
   const [dropping, setDropping] = useState(false);
-  const scroll = useRef(null), tape = useRef(null), preview = useRef(null), file = useRef(null), player = useRef(null), stopAt = useRef(Infinity), langNow = useRef(lang), act = useRef({});
+  const scroll = useRef(null), tape = useRef(null), preview = useRef(null), file = useRef(null), player = useRef(null), mono = useRef(null), stopAt = useRef(Infinity), langNow = useRef(lang), act = useRef({});
   langNow.current = lang;
 
   const say = (text, progress = null) => setStatus({ text, progress });
@@ -130,14 +149,19 @@ export default function App() {
     const lock = await keepAwake(), l = langNow.current;
     try {
       say(tr("Reading the audio…"));
-      let { pcm, seconds } = await readAudio(blob);
+      let { pcm, seconds, far, mine, silent } = await readAudio(blob, entry.split);
       const r = await transcribe(pcm, l, say);
       pcm = r.pcm; freeSpeech();
       if (!r.words.length) { setError(tr("No speech found in this recording.")); return false; }
-      const base = { words: r.words, names: {}, seconds, lang: l, voices: false, count: 0, turns: toTurns(r.words, []) };
+      const base = { words: r.words, names: {}, seconds, lang: l, voices: false, count: 0, turns: toTurns(r.words, [], mine) };
       setItem({ ...entry, unsaved: !kept }); setNote(base); setAudio(blob); scrollTo(0, 0);
       if (!kept) setError(tr("This recording could not be saved on the device. Copy it before you leave."));
-      try { const segs = await voices(pcm, 0); setNote(o => ({ ...o, voices: true, turns: toTurns(r.words, segs) })); }
+      if (silent) setError(tr("No sound came from the meeting, only your microphone was recorded. Check that the meeting app plays on the computer's default output."));
+      try {
+        // on separate channels only the meeting's side needs sorting; with a silent meeting there is only you
+        const segs = silent ? [] : await voices(far || pcm, 0), turns = toTurns(r.words, segs, silent ? () => true : mine);
+        setNote(o => ({ ...o, voices: true, names: { ...named(turns, silent || (mine && r.words.some(mine))), ...o.names }, turns }));
+      }
       catch (e) { console.error(e); freeVoices(); setError(tr("The transcript is ready, but the voices could not be separated: {0}", e.message)); }
       return true;
     } catch (e) { console.error(e); freeSpeech(); setError(e.message); return false; }
@@ -176,9 +200,14 @@ export default function App() {
   async function recount(n) {
     setPhase("working"); setError(""); player.current.pause();
     try {
-      let segs = [];
-      if (n !== 1) segs = await voices((await readAudio(audio)).pcm, n);
-      setNote(o => ({ ...o, count: n, names: {}, turns: toTurns(o.words, segs) }));
+      let segs = [], mine;
+      if (n !== 1) {
+        const a = await readAudio(audio, item.split); mine = a.far && a.mine;
+        const others = mine && n ? n - 1 : n;  // you are already known
+        if (!(mine && others === 1)) segs = await voices(a.far || a.pcm, others);
+      }
+      const turns = toTurns(note.words, segs, mine);
+      setNote(o => ({ ...o, count: n, names: named(turns, mine && o.words.some(mine)), turns }));
     } catch (e) { console.error(e); freeVoices(); setError(tr("The transcript is ready, but the voices could not be separated: {0}", e.message)); }
     finally { setStatus(null); setPhase("idle"); }
   }
@@ -194,7 +223,10 @@ export default function App() {
   const moveTo = who => { const k = moving; setMoving(-1); setNote(o => ({ ...o, turns: o.turns.map((t, i) => i === k ? { ...t, who } : t) })); };
   const hold = () => { tape.current.hold(!held); setHeld(!held); };
   // plays from a turn and carries on; until: where to stop
-  const play = (from, until = Infinity) => { const a = player.current; stopAt.current = until; a.currentTime = from + .01; a.play().catch(() => {}); };
+  const play = (from, until = Infinity) => { const a = player.current;
+    // a split recording is heard in both ears
+    if (item.split && !mono.current) try { const c = mono.current = new AudioContext(), g = c.createGain(); g.channelCount = 1; g.channelCountMode = "explicit"; c.createMediaElementSource(a).connect(g).connect(c.destination); } catch (e) { console.warn(e); }
+    mono.current?.resume?.(); stopAt.current = until; a.currentTime = from + .01; a.play().catch(() => {}); };
   const listen = i => { const t = note.turns.filter(t => t.who === i).sort((a, b) => b.end - b.start - a.end + a.start)[0]; play(t.start, Math.min(t.end, t.start + 6)); };
   const follow = () => {
     const a = player.current; if (a.paused || !note) return setPlaying(-1);
@@ -209,7 +241,7 @@ export default function App() {
   act.current = { openFile, space() {
     if (view === "recording") tape.current.stop();
     else if (view === "idle" && idle && canRecord) record();
-    else if (view === "results" && audio) { const a = player.current; if (a.paused) { stopAt.current = Infinity; a.play().catch(() => {}); } else a.pause(); }
+    else if (view === "results" && audio) { const a = player.current; if (a.paused) play(a.ended ? 0 : a.currentTime); else a.pause(); }
   } };
   useEffect(() => {
     const key = e => {
@@ -247,6 +279,7 @@ export default function App() {
             {heard.text || heard.open ? <p>{heard.text.slice(-6000)} <em>{heard.open}</em></p> : <p>{hint}</p>}
           </div>}
         </div>
+        {recording && place === "online" && <Meters levels={() => tape.current?.levels() ?? [0, 0]} />}
         {view === "idle" && <div className="options">
           <div className="row">
             {canShareTab && <Choice label={tr("Where")} value={place} disabled={!idle} options={[["room", tr("In person")], ["online", tr("Online meeting")]]} onPick={v => { setPlace(v); remember("place", v); }} />}
