@@ -1,0 +1,45 @@
+/* Layout, Material 3 type scale, and the few pieces @material/web has no component for */
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--md-sys-color-surface); color: var(--md-sys-color-on-surface); font: 400 16px/24px var(--md-ref-typeface-plain); letter-spacing: .5px; }
+p, h1, h2 { margin: 0; }
+svg { width: 24px; height: 24px; fill: currentColor; display: block; }
+header { padding: calc(20px + env(safe-area-inset-top)) 16px 20px; font: 400 22px/28px var(--md-ref-typeface-brand); letter-spacing: 0; }
+header h1 { font: inherit; }
+main { max-width: 600px; margin: auto; padding: 0 16px calc(32px + env(safe-area-inset-bottom)); display: grid; gap: 24px; grid-template-columns: minmax(0, 1fr); }
+.soft { color: var(--md-sys-color-on-surface-variant); }
+.small { font-size: 14px; line-height: 20px; letter-spacing: .25px; }
+
+.hero { background: var(--md-sys-color-surface-container); border-radius: 28px; padding: 44px 16px 24px; display: grid; justify-items: center; gap: 24px; }
+/* the shape says the state: round when ready, squarer while recording */
+.rec { position: relative; width: 136px; height: 136px; border: 0; padding: 0; border-radius: 68px; display: grid; place-items: center; cursor: pointer; outline: none; -webkit-tap-highlight-color: transparent;
+  background: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary); transition: border-radius .35s cubic-bezier(.3, 1.6, .6, 1), box-shadow .15s;
+  --md-ripple-hover-color: currentColor; --md-ripple-pressed-color: currentColor; --md-focus-ring-shape: 72px; }
+.rec svg { width: 56px; height: 56px; }
+.rec.on { border-radius: 36px; background: var(--md-sys-color-error); color: var(--md-sys-color-on-error); --md-focus-ring-shape: 40px;
+  box-shadow: 0 0 0 calc(6px + var(--level) * 26px) color-mix(in srgb, var(--md-sys-color-error) 20%, transparent); }
+.rec:disabled { background: color-mix(in srgb, var(--md-sys-color-on-surface) 12%, transparent); color: color-mix(in srgb, var(--md-sys-color-on-surface) 38%, transparent); cursor: default; }
+.status { width: 100%; text-align: center; min-height: 48px; display: grid; gap: 12px; justify-items: center; align-content: start; }
+.status md-linear-progress { width: min(300px, 100%); }
+.time { font: 400 45px/52px var(--md-ref-typeface-brand); letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: center; }
+.row md-outlined-select { width: 150px; min-width: 0; }
+.switch { display: flex; gap: 16px; align-items: center; cursor: pointer; }
+
+.banner { border-radius: 16px; padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
+.banner p { flex: 1 1 100%; }
+.banner.bad { background: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container); --md-sys-color-primary: currentColor; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.actions md-filled-button { flex: 1 1 200px; }
+.card { background: var(--md-sys-color-surface-container-low); border-radius: 12px; padding: 16px; display: grid; gap: 16px; }
+.card h2 { font: 500 16px/24px var(--md-ref-typeface-plain); letter-spacing: .15px; }
+.dot { width: 14px; height: 14px; border-radius: 50%; margin: auto; }
+.turns { display: grid; gap: 20px; }
+.turn { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 16px; }
+.turn.solo { grid-template-columns: minmax(0, 1fr); }
+.avatar { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 500; }
+.who { font: 500 14px/20px var(--md-ref-typeface-plain); letter-spacing: .1px; }
+.who span { font-weight: 400; font-size: 12px; letter-spacing: .4px; margin-left: 6px; }
+.snack { position: fixed; z-index: 5; bottom: calc(16px + env(safe-area-inset-bottom)); left: 16px; right: 16px; max-width: 400px; margin: auto; padding: 14px 16px; border-radius: 4px; font-size: 14px; line-height: 20px; background: var(--md-sys-color-inverse-surface); color: var(--md-sys-color-inverse-on-surface); box-shadow: 0 3px 8px #0005; }
+@media (prefers-reduced-motion: reduce) { .rec { transition: none; } }
+[slot="icon"] { display: inline-flex; }
+[slot="icon"] svg { width: 18px; height: 18px; }

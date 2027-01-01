@@ -1,0 +1,117 @@
+// Speech and voices, without any interface. say(text, progress): progress is 0..1, or null when unknown.
+const HF = "https://huggingface.co/", TINY = HF + "TelegramMessenger/TinyASR/resolve/688bb321efd4609a4ff1378647faba0a6ce4e48e/models/";
+const WEB = "https://raw.githubusercontent.com/dkaraush/tinyasr/82df8aaa266baacd80f54f80459028dd24e55b31/web/", NPM = "https://cdn.jsdelivr.net/npm/sherpa-onnx@2.0.4/";
+// every remote file: [url, bytes, sha256]. Versions are pinned and a file that doesn't match is refused.
+const FILES = {
+  "tinyasr": [WEB + "tinyasr.wasm", 885977, "feaf674f85b66ff80243397f3c10f103d5eef92ffae277490601ea45af2eb0e7"],
+  "tinyasr-relaxed": [WEB + "tinyasr-relaxed.wasm", 881201, "02f5b68c069a71596817992adfdfeb1657e979b39fdb9463c48ecbef7acf1e1d"],
+  "tinyasr-mt": [WEB + "tinyasr-mt.wasm", 940066, "80207fee72bef4b7302531f47707c33529e33c2d49f2e6cb9b9f227e8c91676e"],
+  "tinyasr-mt-relaxed": [WEB + "tinyasr-mt-relaxed.wasm", 935138, "a129bb4e1eb5beabd3bdf544fc0491c7d3231d2f01aad5d1273eeb960dc4923f"],
+  vad: [TINY + "silero_vad.onnx.gz", 1936861, "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13"],
+  fr: [TINY + "fr-de.tzf.gz", 32274593, "bad824503ae2250abab9004e36e863746e540209e01200a2294314e185a6b226"],
+  en: [TINY + "en-ru-uk.tzf.gz", 33400935, "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53"],
+  glue: [NPM + "sherpa-onnx-wasm-nodejs.js", 103321, "677afa67e4d3e7ef32bf11af62b62a73fd966b977bf0a25bf52106f87e1a1d3f"],
+  api: [NPM + "sherpa-onnx-speaker-diarization.js", 7958, "6705c427422be9a7cee57b03b8d6216cba15a4c8ac0540e27de85d6ab08e6e72"],
+  sherpa: [NPM + "sherpa-onnx-wasm-nodejs.wasm", 16553660, "9c3a0caf3091c02b0027c5dfae4253bf9acecee3cd239008a46c0d6afe700b6a"],
+  segmentation: [HF + "csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/model.int8.onnx", 1540506, "d582f4b4c6b48205de7e0643c57df0df5615a3c176189be3fc461e9d18827b5d"],
+  voice: [HF + "csukuangfj/speaker-embedding-models/resolve/7829dca2f727a909e19d85983779c16db91a8f98/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx", 29596979, "98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5"],
+};
+export const clock = s => { s = Math.floor(s); const m = Math.floor(s / 60), h = Math.floor(m / 60), z = n => String(n).padStart(2, "0"); return (h ? h + ":" + z(m % 60) : m) + ":" + z(s % 60); };
+
+// ---- files: downloaded once, checked, kept in the browser ----
+async function get(name, onBytes = () => {}) {
+  const [url, size, sha] = FILES[name];
+  let cache; try { cache = await caches.open("models-v1"); } catch {}
+  const hit = cache && await cache.match(url);
+  let buf;
+  if (hit) buf = await hit.arrayBuffer();
+  else {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(`Download failed (${r.status})`);
+    const parts = [], rd = r.body.getReader();
+    for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); onBytes(value.length); }
+    buf = await new Blob(parts).arrayBuffer();
+    const hex = [...new Uint8Array(await crypto.subtle.digest("SHA-256", buf))].map(b => b.toString(16).padStart(2, "0")).join("");
+    if (hex !== sha) throw new Error("A downloaded file is not the expected one; it was not used");
+    if (cache) await cache.put(url, new Response(buf)).catch(() => {});
+  }
+  const b = new Uint8Array(buf, 0, 2);
+  return b[0] === 0x1f && b[1] === 0x8b ? new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer() : buf;
+}
+async function getAll(names, label, say) {
+  let missing = 0, got = 0;
+  for (const n of names) if (!await caches.match(FILES[n][0]).catch(() => null)) missing += FILES[n][1];
+  const show = n => { got += n; if (missing) say(`${label} (first time only): ${(got / 1e6).toFixed(0)} of ${(missing / 1e6).toFixed(0)} MB`, Math.min(1, got / missing)); };
+  if (missing) show(0); else say("Loading…", null);
+  return Promise.all(names.map(n => get(n, show)));
+}
+
+// ---- workers: ask() sends a message and waits for the answer ----
+function ask(w, msg, transfer, want, onProgress) {
+  return new Promise((ok, no) => {
+    w.onmessage = e => { const m = e.data; if (m.type === "error") no(new Error(m.text)); else if (m.type === want) ok(m); else onProgress?.(m); };
+    w.onerror = e => no(new Error(e.message || "The speech engine stopped (possibly out of memory)"));
+    w.postMessage(msg, transfer);
+  });
+}
+// one SIMD probe: a module that uses i8x16.relaxed_swizzle
+const relaxed = WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,15,1,13,0,65,1,253,15,65,2,253,15,253,128,2,11]));
+let asr, speakers; const models = {};
+export async function transcribe(pcm, lang, say) {
+  if (!asr) {
+    const mt = self.crossOriginIsolated && navigator.hardwareConcurrency > 1, x = relaxed ? "-relaxed" : "";
+    const [wasm, vad, mtb, helper] = await Promise.all([get("tinyasr" + x), get("vad"), mt ? get("tinyasr-mt" + x) : null, fetch("asr-helper.js").then(r => r.text())]);
+    const w = new Worker("asr-worker.js");
+    await ask(w, { type: "init", wasm, vad, mt: mtb, threads: mt ? Math.min(4, navigator.hardwareConcurrency) : 1, helper }, [], "ready");
+    asr = w;
+  }
+  if (!models[lang]) {
+    const [buf] = await getAll([lang], "Getting the speech model", say);
+    await ask(asr, { type: "model", file: lang, buf }, [buf], "loaded");
+    models[lang] = true;
+  }
+  say("Transcribing…", 0);
+  return ask(asr, { type: "file", file: lang, lang, pcm }, [pcm.buffer], "words", m => say("Transcribing…", m.done));
+}
+export async function separate(pcm, people, say, onStart) {
+  if (!speakers) {
+    const [glue, api, wasm, segmentation, voice] = await getAll(["glue", "api", "sherpa", "segmentation", "voice"], "Getting the voice model", say);
+    const w = new Worker("speaker-worker.js");
+    await ask(w, { type: "init", scripts: [glue, api], wasm, segmentation, voice }, [wasm, segmentation, voice], "ready");
+    speakers = w;
+  }
+  onStart();
+  return (await ask(speakers, { type: "run", pcm, people }, pcm ? [pcm.buffer] : [], "segments")).segments;
+}
+// frees the recognizer's memory; the model reloads from the browser's cache next time
+export function freeSpeech() { asr?.terminate(); asr = null; delete models.fr; delete models.en; }
+export function freeVoices() { speakers?.terminate(); speakers = null; }
+// ---- words + voices -> turns ----
+export function toTurns(words, segs) {
+  const near = w => {
+    let best = null, d = Infinity;
+    for (const s of segs) { const g = Math.max(s.start - w.end, w.start - s.end); if (g < d) { d = g; best = s.speaker; } }  // most negative: most overlap
+    return best;
+  };
+  const sentences = []; let cur = [];
+  words.forEach((w, i) => {
+    cur.push({ ...w, who: segs.length ? near(w) : 0 });
+    const n = words[i + 1];
+    if (!n || (/[.?!…]["»)]?$/.test(w.text) && !/^["»)]/.test(n.text)) || n.start - w.end > 1.2) { sentences.push(cur); cur = []; }
+  });
+  const runs = [];
+  for (const s of sentences) {
+    // runs of the same voice; a run under 4 words inside a sentence is noise and joins the sentence's main voice
+    const time = {}; for (const w of s) time[w.who] = (time[w.who] || 0) + w.end - w.start + .01;
+    const main = +Object.entries(time).sort((a, b) => b[1] - a[1])[0][0];
+    const part = []; for (const w of s) { const p = part.at(-1); if (p && p.who === w.who) p.words.push(w); else part.push({ who: w.who, words: [w] }); }
+    for (const p of part) runs.push({ who: p.words.length < 4 ? main : p.who, words: p.words });
+  }
+  const turns = [];
+  for (const r of runs) {
+    const t = turns.at(-1);
+    if (t && t.who === r.who && r.words[0].start - t.words[0].start < 90) t.words.push(...r.words); else turns.push({ who: r.who, words: [...r.words] });
+  }
+  const order = [...new Set(turns.map(t => t.who))];  // numbered as they first speak
+  return turns.map(t => ({ who: order.indexOf(t.who), start: t.words[0].start, end: t.words.at(-1).end, text: t.words.map((w, i) => (i && !w.join ? " " : "") + w.text).join("") }));
+}
